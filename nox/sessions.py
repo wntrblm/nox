@@ -79,6 +79,7 @@ if typing.TYPE_CHECKING:
     from nox._decorators import Func
     from nox._options import NoxConfig
     from nox.command import ExternalType
+    from nox.environments import Environment
     from nox.manifest import Manifest
 
 __all__ = ["EnvRunner", "Result", "Session", "SessionRunner", "Status", "nox"]
@@ -1097,20 +1098,37 @@ def resolve_reuse_existing_venv(global_config: NoxConfig, func: Func) -> bool:
 
 
 class EnvRunner:
-    """Owns one virtualenv and creates it for the session that runs in it.
+    """Owns one virtualenv and creates it for the task(s) that run in it.
+
+    A classic session has its own; the tasks of one instance of an
+    :class:`~nox.environments.Environment` share one.
 
     Args:
         name: The name of the virtualenv, used for its directory.
         func: Supplies the interpreter and virtualenv settings.
         global_config: The global configuration.
+        environment: The environment this virtualenv belongs to, if any.
+        instance_name: The selector for this instance (``env`` or
+            ``env-python``).
     """
 
-    def __init__(self, name: str, func: Func, global_config: NoxConfig) -> None:
+    def __init__(
+        self,
+        name: str,
+        func: Func,
+        global_config: NoxConfig,
+        environment: Environment | None = None,
+        *,
+        instance_name: str | None = None,
+    ) -> None:
         self.name = name
         self.func = func
         self.global_config = global_config
+        self.environment = environment
+        self.instance_name = instance_name
         self.venv: ProcessEnv | None = None
         self._ensured = False
+        self._error: BaseException | None = None
 
     @property
     def envdir(self) -> str:
@@ -1121,10 +1139,21 @@ class EnvRunner:
         return self._ensured
 
     def ensure(self) -> None:
-        """Create the virtualenv if this runner hasn't already done so."""
+        """Create the virtualenv if this runner hasn't already done so.
+
+        A failure is remembered so that later tasks sharing this environment
+        fail fast instead of retrying the creation.
+        """
+        if self._error is not None:
+            raise self._error
         if self._ensured:
             return
-        self._create_venv()
+        try:
+            self._create_venv()
+        except BaseException as exc:
+            if not isinstance(exc, KeyboardInterrupt):
+                self._error = exc
+            raise
         self._ensured = True
 
     def _create_venv(self) -> None:
@@ -1153,6 +1182,14 @@ class EnvRunner:
 
 
 class SessionRunner:
+    """Runs one session: a classic session or a task of an environment.
+
+    Args:
+        env_runner: The virtualenv to run in; a classic session has its own.
+        task_name: The task name, for a task of an environment.
+        hidden: Leave the session out of ``--list`` unless it is selected.
+    """
+
     def __init__(
         self,
         name: str,
@@ -1162,13 +1199,20 @@ class SessionRunner:
         manifest: Manifest,
         *,
         multi: bool = False,
+        env_runner: EnvRunner | None = None,
+        task_name: str | None = None,
+        hidden: bool = False,
     ) -> None:
         self.name = name
         self.signatures = signatures
         self.func = func
         self.global_config = global_config
         self.manifest = manifest
-        self.env_runner = EnvRunner(self.friendly_name, func, global_config)
+        self.env_runner = env_runner or EnvRunner(
+            self.friendly_name, func, global_config
+        )
+        self.task_name = task_name
+        self.hidden = hidden
         self.posargs: list[str] = list(global_config.posargs)
         self.result: Result | None = None
         self.multi = multi
@@ -1216,6 +1260,17 @@ class SessionRunner:
         return self.func.tags
 
     @property
+    def env_base_name(self) -> str | None:
+        """The name of the environment; None for a classic session."""
+        environment = self.env_runner.environment
+        return None if environment is None else environment.name
+
+    @property
+    def env_instance_name(self) -> str | None:
+        """The selector of the environment instance (``env`` or ``env-python``)."""
+        return self.env_runner.instance_name
+
+    @property
     def venv(self) -> ProcessEnv | None:
         return self.env_runner.venv
 
@@ -1243,14 +1298,13 @@ class SessionRunner:
         Raises:
             KeyError: If a dependency's session could not be found.
         """
-        from nox.manifest import _normalize_arg  # noqa: PLC0415
-
         if sessions_by_id is None:
             sessions_by_id = self.manifest.sessions_by_dependency()
-        requirement = ""
         try:
             for requirement in self.func.requires:
-                sessions = sessions_by_id[_normalize_arg(requirement)]
+                sessions = self.manifest.resolve_requirement(
+                    requirement, sessions_by_id
+                )
                 # A standalone session can share this session's Python alias. If
                 # only this session matches, keep it so the cycle is reported.
                 if self in sessions:
@@ -1258,7 +1312,7 @@ class SessionRunner:
                     sessions = others or sessions
                 yield from sessions
         except KeyError as exc:
-            msg = f"Session not found: {requirement}"
+            msg = f"Session not found: {exc.args[0]}"
             raise KeyError(msg) from exc
 
     def _create_venv(self) -> None:
@@ -1282,7 +1336,7 @@ class SessionRunner:
         start = time.perf_counter()
         try:
             with _chdir(self.start_dir):
-                if self.env_runner.ensured:
+                if self.env_runner.environment is None and self.env_runner.ensured:
                     self.env_runner = EnvRunner(
                         self.friendly_name, self.func, self.global_config
                     )
