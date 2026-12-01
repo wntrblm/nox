@@ -386,6 +386,35 @@ running.
     sessions instead.
 
 
+.. _opt-no-dependencies:
+
+Running a session with prerequisites already completed
+------------------------------------------------------
+
+When a session's prerequisites have already run and their outputs are
+available, use ``--no-dependencies`` to skip scheduling the sessions
+listed in ``requires=``.
+
+For example, save this as ``noxfile.py``:
+
+.. code-block:: python
+
+    import nox
+
+
+    @nox.session(venv_backend="none")
+    def prepare(session):
+        session.log("prepared")
+
+
+    @nox.session(venv_backend="none", requires=["prepare"])
+    def check(session):
+        session.log("checked")
+
+``nox -s check`` runs ``prepare`` before ``check``.
+``nox -s check --no-dependencies`` runs only ``check``.
+
+
 .. _opt-error-on-missing-interpreters:
 
 Failing sessions when the interpreter is missing
