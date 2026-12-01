@@ -57,7 +57,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.3.2
+        uses: astral-sh/setup-uv@v10.4.0
       - name: Set up Miniconda
         uses: conda-incubator/setup-miniconda@v4
         if: matrix.python-version == '3.14'
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: msys2/setup-msys2@v2.33.0
+      - uses: msys2/setup-msys2@v2.34.0
         with:
           msystem: MINGW64
           update: true
@@ -113,7 +113,7 @@ jobs:
             mingw-w64-x86_64-python-virtualenv
             mingw-w64-x86_64-gcc
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.3.2
+        uses: astral-sh/setup-uv@v10.4.0
       - name: Install Nox-under-test
         run: python -m pip install .
       # Force virtualenv so the session venv stays a MinGW interpreter
@@ -145,7 +145,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.3.2
+        uses: astral-sh/setup-uv@v10.4.0
       - name: Install Nox-under-test
         run:  uv pip install --system .
       - name: Download individual coverage reports
@@ -183,7 +183,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.3.2
+        uses: astral-sh/setup-uv@v10.4.0
       - name: Install Nox-under-test
         run:  uv pip install --system .
       - name: Docs
