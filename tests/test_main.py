@@ -1040,6 +1040,63 @@ def test_main_color_conflict(
     assert "color" in err
 
 
+@pytest.mark.parametrize(
+    ("env_var", "color_opt", "expected"),
+    [
+        ("NO_COLOR", "--forcecolor", True),
+        ("NO_COLOR", "--force-color", True),
+        ("FORCE_COLOR", "--nocolor", False),
+        ("FORCE_COLOR", "--no-color", False),
+    ],
+)
+def test_main_color_option_overrides_env(
+    monkeypatch: pytest.MonkeyPatch, env_var: str, color_opt: str, expected: bool
+) -> None:
+    """A color flag wins over the opposite environment variable."""
+    monkeypatch.setenv(env_var, "1")
+    monkeypatch.setattr(sys, "argv", [sys.executable, color_opt])
+    with mock.patch("nox.workflow.execute") as execute:
+        execute.return_value = 0
+        with mock.patch.object(sys, "exit") as mock_exit:
+            nox.main()
+        mock_exit.assert_called_once_with(0)
+        config = execute.call_args[1]["global_config"]
+        assert config.color is expected
+
+
+def test_main_no_color_wins_over_force_color(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NO_COLOR takes precedence when FORCE_COLOR is set as well."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr(sys, "argv", [sys.executable])
+    with mock.patch("nox.workflow.execute") as execute:
+        execute.return_value = 0
+        with (
+            mock.patch("sys.stdout.isatty", return_value=True),
+            mock.patch.object(sys, "exit") as mock_exit,
+        ):
+            nox.main()
+        mock_exit.assert_called_once_with(0)
+        config = execute.call_args[1]["global_config"]
+        assert config.color is False
+
+
+def test_main_color_conflict_with_env(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Passing both flags stays an error, whatever the environment says."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr(sys, "argv", [sys.executable, "--forcecolor", "--nocolor"])
+    with pytest.raises(SystemExit) as excinfo:
+        nox.main()
+    assert excinfo.value.code == 2
+    _, err = capsys.readouterr()
+    assert "Can not specify both --no-color and --force-color." in err
+
+
 def test_main_force_python(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["nox", "--force-python=3.11"])
     with mock.patch("nox.workflow.execute", return_value=0) as execute:

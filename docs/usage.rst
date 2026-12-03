@@ -510,6 +510,7 @@ set, Nox will output in plaintext. If this is not set, and ``FORCE_COLOR`` is
 present, color will be forced.
 
 You can manually control Nox's output using the ``--nocolor`` and ``--forcecolor`` flags.
+A flag takes precedence over both environment variables.
 
 For example, this will always output colorful logs:
 
