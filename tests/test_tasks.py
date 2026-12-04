@@ -974,6 +974,31 @@ def test_honor_usage_request_skips_non_matching_sessions(
     assert "Second docstring" in out
 
 
+@pytest.mark.parametrize(
+    "name", ["tests(django='1.9')", 'tests(django="1.9")', "tests(django = '1.9')"]
+)
+def test_honor_usage_request_parametrized_spelling(
+    capsys: pytest.CaptureFixture[builtins.str], name: str
+) -> None:
+    # Spelled however --sessions accepts it.
+    config = _options.options.namespace(usage=[name])
+    manifest = mock.create_autospec(Manifest)
+    first = argparse.Namespace(
+        name="tests",
+        signatures=["tests(django='2.0')"],
+        full_description="Django 2.0",
+    )
+    second = argparse.Namespace(
+        name="tests",
+        signatures=["tests(django='1.9')"],
+        full_description="Django 1.9",
+    )
+    manifest._all_sessions = [first, second]
+    return_value = tasks.honor_usage_request(manifest, global_config=config)
+    assert return_value == 0
+    assert capsys.readouterr().out == "Django 1.9\n"
+
+
 def test_honor_usage_request_session_not_found() -> None:
     config = _options.options.namespace(usage=["nonexistent"])
     manifest = mock.create_autospec(Manifest)
