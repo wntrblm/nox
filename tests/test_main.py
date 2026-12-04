@@ -1063,6 +1063,46 @@ def test_main_reuse_existing_virtualenvs_no_install(
 
 
 @pytest.mark.parametrize(
+    ("reuse_venv", "marker_survives"), [("never", False), ("always", True)]
+)
+def test_main_repeated_session_reuse_venv(
+    run_nox: Callable[..., tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reuse_venv: str,
+    marker_survives: bool,
+) -> None:
+    monkeypatch.setattr(nox, "options", nox._options.NoxfileOptions())
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        """from pathlib import Path
+
+import nox
+
+@nox.session(venv_backend="virtualenv")
+def check(session):
+    marker = Path(session.virtualenv.location) / "marker"
+    print(marker.exists())
+    marker.touch()
+""",
+        encoding="utf-8",
+    )
+
+    returncode, stdout, stderr = run_nox(
+        "-f",
+        str(noxfile),
+        "--no-dependencies",
+        f"--reuse-venv={reuse_venv}",
+        "-s",
+        "check",
+        "check",
+    )
+
+    assert returncode == 0, stderr
+    assert stdout.splitlines() == ["False", str(marker_survives)]
+
+
+@pytest.mark.parametrize(
     ("should_set_ci_env_var", "noxfile_option_value", "expected_final_value"),
     [
         (True, None, True),

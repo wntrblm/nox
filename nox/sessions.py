@@ -1086,6 +1086,10 @@ class EnvRunner:
     def envdir(self) -> str:
         return _normalize_path(os.fspath(self.global_config.envdir), self.name)
 
+    @property
+    def ensured(self) -> bool:
+        return self._ensured
+
     def ensure(self) -> None:
         """Create the virtualenv if this runner hasn't already done so."""
         if self._ensured:
@@ -1245,6 +1249,10 @@ class SessionRunner:
             cwd = os.path.realpath(os.path.dirname(self.global_config.noxfile))
 
             with _chdir(cwd):
+                if self.env_runner.ensured:
+                    self.env_runner = EnvRunner(
+                        self.friendly_name, self.func, self.global_config
+                    )
                 self._create_venv()
                 session = Session(self)
                 session.env["NOX_CURRENT_SESSION"] = session.name
