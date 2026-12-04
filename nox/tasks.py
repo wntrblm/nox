@@ -41,7 +41,7 @@ from nox import _merge, registry
 from nox._resolver import CycleError
 from nox._version import InvalidVersionSpecifier, VersionCheckFailed, check_nox_version
 from nox.logger import logger
-from nox.manifest import WARN_PYTHONS_IGNORED, Manifest
+from nox.manifest import WARN_PYTHONS_IGNORED, Manifest, _normalized_session_match
 from nox.sessions import Result, Status, _duration_str, resolve_allow_parallel
 
 if TYPE_CHECKING:
@@ -379,7 +379,7 @@ def honor_usage_request(manifest: Manifest, global_config: NoxConfig) -> Manifes
     # non-default sessions can also be looked up.
     session = None
     for _ in manifest._all_sessions:
-        if _.name == name or name in _.signatures:
+        if _normalized_session_match(name, _):
             session = _
             break
 
