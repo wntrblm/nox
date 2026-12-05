@@ -876,7 +876,7 @@ class TestSession:
             ),
         ):
             session.install("requests", "urllib3")
-            
+
     def _passthrough_session(self, **options: Any) -> nox.sessions.Session:
         runner = nox.sessions.SessionRunner(
             name="test",
