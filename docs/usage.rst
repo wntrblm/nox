@@ -242,6 +242,35 @@ as it ignores when a ``@nox.session`` has ``reuse_venv=True|False`` defined.
 
 These options have no effect if the virtualenv is not being reused.
 
+Caching virtualenvs in GitHub Actions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Prefer caching installer downloads over caching ``.nox``. A virtualenv can
+contain a link to the interpreter at its original installation path. If a
+GitHub Actions runner installs a different Python patch release, that link may
+break. Nox recreates environments with broken interpreter links, so restoring
+such a cache does not save setup time.
+
+If you cache ``.nox`` for sessions that use one interpreter, run
+``actions/setup-python`` before the cache step and include ``env.pythonLocation``
+in the cache key. This includes the interpreter's full installation location,
+including its patch version on GitHub-hosted runners.
+
+.. code-block:: yaml
+
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.14'
+    - uses: actions/cache@v5
+      with:
+        path: .nox
+        key: nox-${{ runner.os }}-${{ runner.arch }}-${{ env.pythonLocation }}-venv
+
+Use exact cache keys for virtualenvs. A fallback key that omits the interpreter
+location can restore an environment from a different Python installation. If
+your job uses multiple Python installations, include every interpreter's
+location in the key or cache only installer downloads.
+
 .. _opt-running-extra-pythons:
 
 Running additional Python versions
