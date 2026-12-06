@@ -399,7 +399,8 @@ class TestSession:
         tool.write_text(
             "@echo custom tool\n"
             if name.endswith(".bat")
-            else "#!/bin/sh\necho custom tool\n"
+            else "#!/bin/sh\necho custom tool\n",
+            encoding="utf-8",
         )
         tool.chmod(0o700)
         session.env["PATH"] = os.pathsep.join([str(tmp_path), os.environ["PATH"]])
