@@ -342,6 +342,69 @@ def test_run_path_existent(tmp_path: Path) -> None:
         )
 
 
+def _make_executable(directory: Path) -> Path:
+    name = "testexc.exe" if "windows" in platform.platform().lower() else "testexc"
+    directory.mkdir()
+    executable = directory / name
+    executable.touch()
+    executable.chmod(0o700)
+    return executable
+
+
+@pytest.mark.parametrize("in_outer_path", [False, True])
+def test_run_env_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, in_outer_path: bool
+) -> None:
+    # The PATH the command runs with is searched before Nox's own PATH.
+    env_executable = _make_executable(tmp_path / "env")
+    outer_dir = tmp_path / "outer"
+    if in_outer_path:
+        _make_executable(outer_dir)
+    else:
+        outer_dir.mkdir()
+    monkeypatch.setenv("PATH", str(outer_dir))
+
+    with mock.patch("nox.command.popen") as mock_command:
+        mock_command.return_value = (0, "")
+        nox.command.run(
+            [env_executable.name], silent=True, env={"PATH": str(env_executable.parent)}
+        )
+
+    assert mock_command.call_args.args[0] == [str(env_executable)]
+
+
+def test_run_env_path_falls_back_to_outer_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outer_executable = _make_executable(tmp_path / "outer")
+    (tmp_path / "env").mkdir()
+    monkeypatch.setenv("PATH", str(outer_executable.parent))
+
+    with mock.patch("nox.command.popen") as mock_command:
+        mock_command.return_value = (0, "")
+        nox.command.run(
+            [outer_executable.name], silent=True, env={"PATH": str(tmp_path / "env")}
+        )
+
+    assert mock_command.call_args.args[0] == [str(outer_executable)]
+
+
+def test_run_paths_before_env_path(tmp_path: Path) -> None:
+    bin_executable = _make_executable(tmp_path / "bin")
+    env_executable = _make_executable(tmp_path / "env")
+
+    with mock.patch("nox.command.popen") as mock_command:
+        mock_command.return_value = (0, "")
+        nox.command.run(
+            [bin_executable.name],
+            silent=True,
+            paths=[str(bin_executable.parent)],
+            env={"PATH": str(env_executable.parent)},
+        )
+
+    assert mock_command.call_args.args[0] == [str(bin_executable)]
+
+
 def test_run_external_warns(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.WARNING)
 
