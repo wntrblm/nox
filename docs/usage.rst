@@ -262,10 +262,11 @@ For example:
         python-version: '3.14'
         cache: pip
 
-If you cache ``.nox`` for sessions that use one interpreter, run
-``actions/setup-python`` before the cache step and include ``env.pythonLocation``
-in the cache key. This includes the interpreter's full installation location,
-including its patch version on GitHub-hosted runners.
+The example below assumes every Nox session in the job uses the same Python
+3.14 interpreter installed by ``actions/setup-python``. To cache ``.nox``, set
+up Python before restoring the cache and include ``env.pythonLocation`` in the
+key. On GitHub-hosted runners this path includes the resolved patch version,
+so Python 3.14.0 and 3.14.1 get different cache keys.
 
 .. code-block:: yaml
 
@@ -285,8 +286,9 @@ environments by default.
 
 Use exact cache keys for virtualenvs. A fallback key that omits the interpreter
 location can restore an environment from a different Python installation. If
-your job uses multiple Python installations, include every interpreter's
-location in the key or cache only installer downloads.
+Nox uses a different interpreter from the one set up by this step, or the job
+uses several interpreters, key the cache by the actual interpreter locations
+or cache only installer downloads.
 
 .. _opt-running-extra-pythons:
 
