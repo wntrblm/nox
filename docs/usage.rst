@@ -251,6 +251,17 @@ GitHub Actions runner installs a different Python patch release, that link may
 break. Nox recreates environments with broken interpreter links, so restoring
 such a cache does not save setup time.
 
+For pip-based sessions, set ``cache: pip`` on ``actions/setup-python`` after
+checking out the repository. This caches pip's downloads, not the virtualenv.
+For example:
+
+.. code-block:: yaml
+
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.14'
+        cache: pip
+
 If you cache ``.nox`` for sessions that use one interpreter, run
 ``actions/setup-python`` before the cache step and include ``env.pythonLocation``
 in the cache key. This includes the interpreter's full installation location,
@@ -265,6 +276,12 @@ including its patch version on GitHub-hosted runners.
       with:
         path: .nox
         key: nox-${{ runner.os }}-${{ runner.arch }}-${{ env.pythonLocation }}-venv
+    - run: python -m pip install nox
+    - run: nox --reuse-venv=yes
+
+Restoring ``.nox`` alone does not enable reuse. The last step asks Nox to
+reuse an existing environment when possible; plain ``nox`` recreates
+environments by default.
 
 Use exact cache keys for virtualenvs. A fallback key that omits the interpreter
 location can restore an environment from a different Python installation. If
