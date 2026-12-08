@@ -265,6 +265,7 @@ def _make_env(
     venv_backend: str,
     download_python: Literal["auto", "never", "always"],
     requires_python: str | None,
+    verbose: bool,
 ) -> nox.virtualenv.ProcessEnv:
     # python-discovery takes specifier sets like ">=3.10" directly, and
     # prefers the running interpreter when it qualifies.
@@ -274,6 +275,7 @@ def _make_env(
         reuse_existing=reuse_existing,
         envdir=str(noxenv),
         interpreter=requires_python,
+        verbose=verbose,
     )
     try:
         venv.create()
@@ -292,6 +294,7 @@ def run_script_mode(
     venv_backend: str,
     download_python: Literal["auto", "never", "always"],
     requires_python: str | None,
+    verbose: bool = False,
 ) -> NoReturn:
     envdir.mkdir(parents=True, exist_ok=True)
     noxenv = envdir.joinpath("_nox_script_mode")
@@ -302,6 +305,7 @@ def run_script_mode(
         venv_backend=venv_backend,
         download_python=download_python,
         requires_python=requires_python,
+        verbose=verbose,
     )
     if requires_python:
         if not venv.is_sandboxed:
@@ -332,6 +336,7 @@ def run_script_mode(
                     venv_backend=venv_backend,
                     download_python=download_python,
                     requires_python=requires_python,
+                    verbose=verbose,
                 )
                 env_version = _venv_python_version(venv)
                 satisfied = env_version is not None and check_requires_python(
@@ -465,6 +470,11 @@ def _main(*, main_ep: bool) -> None:
                     "Literal['auto', 'never', 'always']", download_python
                 )
 
+                verbose = (
+                    nox.options.verbose
+                    if args.provenance("verbose") is Source.DEFAULT
+                    else args.verbose
+                )
                 envdir = Path(args.envdir)
                 run_script_mode(
                     noxfile,
@@ -474,6 +484,7 @@ def _main(*, main_ep: bool) -> None:
                     venv_backend=venv_backend,
                     download_python=download_python,
                     requires_python=requires_python,
+                    verbose=verbose,
                 )
 
     nox.registry.reset()
