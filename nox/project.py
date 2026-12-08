@@ -16,7 +16,6 @@ from __future__ import annotations
 
 __lazy_modules__ = {
     "dependency_groups",
-    "packaging",
     "packaging.requirements",
     "packaging.specifiers",
     "packaging.version",
@@ -100,7 +99,8 @@ def _load_toml_file(filepath: Path) -> dict[str, Any]:
 def _load_script_block(filepath: Path, *, missing_ok: bool) -> dict[str, Any]:
     name = "script"
     try:
-        script = filepath.read_text(encoding="utf-8")
+        # Decode like Python does, skipping a UTF-8 BOM that would hide a block on the first line.
+        script = filepath.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         if missing_ok:
             return {}
@@ -135,7 +135,9 @@ def python_versions(
     will read the trove classifiers (recommended). With a ``max_version``, it
     will read the requires-python setting for a lower bound, and will use the
     value of ``max_version`` as the upper bound. (Reminder: you should never
-    set an upper bound in ``requires-python``).
+    set an upper bound in ``requires-python``). A minor version that
+    ``requires-python`` excludes with a wildcard, like ``!=3.9.*``, is left
+    out.
 
     Classifier-derived versions are sorted by default. Set ``sort=False`` to
     preserve classifier order.
@@ -183,19 +185,37 @@ def python_versions(
         msg = 'No "project.requires-python" value set'
         raise ValueError(msg)
 
+    specifiers = packaging.specifiers.SpecifierSet(requires_python_str)
     lower_bounds = [
-        int(spec.version.split(".")[1]) if "." in spec.version else 0
-        for spec in packaging.specifiers.SpecifierSet(requires_python_str)
+        packaging.version.Version(spec.version).release[:2]
+        for spec in specifiers
         if spec.operator in {">", ">=", "~="}
+    ]
+    # A wildcard exclusion such as ``!=3.9.*`` rules out a whole minor
+    # version. Narrower ones (``!=3.9.1``, ``!=3.9.0.*``) do not.
+    exclusions = [
+        spec
+        for spec in specifiers
+        if spec.operator == "!="
+        and spec.version.endswith(".*")
+        and len(packaging.version.Version(spec.version[:-2]).release) <= 2
     ]
     if not lower_bounds:
         msg = 'No minimum version found in "project.requires-python"'
         raise ValueError(msg)
-    min_minor_version = max(lower_bounds)
+    min_version = max(lower_bounds)
 
     max_minor_version = int(max_version.split(".")[1]) if "." in max_version else 0
 
-    versions = [f"3.{v}" for v in range(min_minor_version, max_minor_version + 1)]
+    versions = [
+        f"3.{m}"
+        for m in range(max_minor_version + 1)
+        if (3, m) >= min_version
+        and all(spec.contains(f"3.{m}", prereleases=True) for spec in exclusions)
+    ]
+    if not versions:
+        msg = f'"project.requires-python" excludes every version up to {max_version}'
+        raise ValueError(msg)
     return _with_free_threaded(versions, free_threaded=free_threaded)
 
 

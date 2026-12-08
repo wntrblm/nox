@@ -16,11 +16,10 @@ from __future__ import annotations
 
 __lazy_modules__ = {
     "ast",
-    "colorlog",
     "colorlog.escape_codes",
-    "importlib",
     "importlib.util",
     "json",
+    "nox",
     "nox._resolver",
     "nox._version",
     "nox.logger",
@@ -42,7 +41,7 @@ from nox import _merge, registry
 from nox._resolver import CycleError
 from nox._version import InvalidVersionSpecifier, VersionCheckFailed, check_nox_version
 from nox.logger import logger
-from nox.manifest import WARN_PYTHONS_IGNORED, Manifest
+from nox.manifest import WARN_PYTHONS_IGNORED, Manifest, _normalized_session_match
 from nox.sessions import Result, Status, _duration_str, resolve_allow_parallel
 
 if TYPE_CHECKING:
@@ -56,6 +55,7 @@ __all__ = [
     "filter_manifest",
     "final_reduce",
     "honor_list_request",
+    "honor_usage_request",
     "load_nox_module",
     "merge_noxfile_options",
     "print_summary",
@@ -379,7 +379,7 @@ def honor_usage_request(manifest: Manifest, global_config: NoxConfig) -> Manifes
     # non-default sessions can also be looked up.
     session = None
     for _ in manifest._all_sessions:
-        if _.name == name or name in _.signatures:
+        if _normalized_session_match(name, _):
             session = _
             break
 
@@ -525,6 +525,7 @@ def create_report(
             },
             report_file,
             indent=2,
+            default=str,
         )
 
     # Return back the results passed to this task.

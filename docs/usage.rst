@@ -216,7 +216,7 @@ advantageous to reuse the virtualenvs between runs.  Use ``-r`` or
     nox --reuse-venv=yes # preferred
 
 If the Noxfile sets ``nox.options.reuse_existing_virtualenvs``, you can override the Noxfile setting from the command line by using ``--no-reuse-existing-virtualenvs``.
-Similarly you can override ``nox.options.reuse_venvs`` from the Noxfile via the command line by using ``--reuse-venv=yes|no|always|never``.
+Similarly you can override ``nox.options.reuse_venv`` from the Noxfile via the command line by using ``--reuse-venv=yes|no|always|never``.
 
 .. note::
 
@@ -332,21 +332,15 @@ If the Noxfile sets ``nox.options.stop_on_first_error``, you can override the No
 Running sessions in parallel
 ----------------------------
 
-.. warning::
-
-   Parallel execution is experimental. The behavior, options, and output can
-   change in a future release. Please report problems and give feedback on the
-   `issue tracker <https://github.com/wntrblm/nox/issues>`_.
-
 By default Nox runs sessions one at a time. Use ``-j`` / ``--parallel`` to run
 independent sessions concurrently, each in its own subprocess::
 
-    nox --parallel auto   # one session per CPU
+    nox --parallel auto   # one session per available CPU
     nox -j 4              # at most four sessions at once
 
-The value is a positive integer or ``auto`` (the number of CPUs). The default
-is ``1`` (sequential). The environment variable ``NOX_PARALLEL`` and
-``nox.options.parallel`` in the Noxfile are also honored.
+The value is a positive integer or ``auto`` (the number of CPUs available to
+the process). The default is ``1`` (sequential). The environment variable
+``NOX_PARALLEL`` and ``nox.options.parallel`` in the Noxfile are also honored.
 
 Parallel execution is opt-in per session: only sessions declared with
 ``allow_parallel=True`` may run at the same time::
@@ -417,6 +411,8 @@ By default Nox will warn but ultimately allow you to run programs not installed 
 .. code-block:: console
 
     nox --error-on-external-run
+
+Programs in sibling directories are still external, even when the directory names share a prefix with the virtualenv's binary directory.
 
 If the Noxfile sets ``nox.options.error_on_external_run``, you can override the Noxfile setting from the command line by using ``--no-error-on-external-run``.
 
@@ -534,6 +530,7 @@ set, Nox will output in plaintext. If this is not set, and ``FORCE_COLOR`` is
 present, color will be forced.
 
 You can manually control Nox's output using the ``--nocolor`` and ``--forcecolor`` flags.
+A flag takes precedence over both environment variables.
 
 For example, this will always output colorful logs:
 

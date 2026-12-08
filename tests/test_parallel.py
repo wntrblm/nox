@@ -158,15 +158,18 @@ def test_parallel_stop_on_first_error(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _patch_run_session_tracking_concurrency(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, overlap_timeout: float = 0.05
 ) -> dict[str, int]:
     """Patch ``_run_session`` with a fake that records peak concurrency.
 
     The returned dict maps each session's envdir (and the ``"total"`` key) to
-    the largest number of simultaneously-running sessions observed. The fake
-    sleeps briefly so that sessions submitted together reliably overlap.
+    the largest number of simultaneously-running sessions observed. Each fake
+    session holds until a second one is running or ``overlap_timeout`` passes.
+    Tests that expect an overlap need a long timeout, so a slow runner can't
+    finish one session before the next one starts.
     """
     lock = threading.Lock()
+    overlapped = threading.Event()
     concurrent: dict[str, int] = {}
     peak: dict[str, int] = {}
 
@@ -180,7 +183,9 @@ def _patch_run_session_tracking_concurrency(
             for key in (session.envdir, "total"):
                 concurrent[key] = concurrent.get(key, 0) + 1
                 peak[key] = max(peak.get(key, 0), concurrent[key])
-        time.sleep(0.05)
+            if concurrent["total"] > 1:
+                overlapped.set()
+        overlapped.wait(overlap_timeout)
         with lock:
             for key in (session.envdir, "total"):
                 concurrent[key] -= 1
@@ -204,7 +209,7 @@ def test_parallel_serializes_shared_envdir(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_parallel_opted_in_sessions_overlap(monkeypatch: pytest.MonkeyPatch) -> None:
-    peak = _patch_run_session_tracking_concurrency(monkeypatch)
+    peak = _patch_run_session_tracking_concurrency(monkeypatch, overlap_timeout=5)
     sessions = [FakeSession("a"), FakeSession("b")]
 
     results = _run(sessions, _config(), jobs=2)
@@ -234,7 +239,7 @@ def test_parallel_global_default_allows_overlap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Sessions that don't set allow_parallel= inherit --allow-parallel.
-    peak = _patch_run_session_tracking_concurrency(monkeypatch)
+    peak = _patch_run_session_tracking_concurrency(monkeypatch, overlap_timeout=5)
     sessions = [
         FakeSession("a", allow_parallel=None),
         FakeSession("b", allow_parallel=None),
@@ -653,10 +658,8 @@ def test_reporter_render() -> None:
     reporter._active = {"a": 100.0, "b": 100.0}
     reporter._preview = {"a": "compiling module x"}
     lines = reporter._render(105.0, width=0)
-    # An experimental banner, a summary header, then a line per running
-    # session (``a`` has a preview).
+    # A summary header, then a line per running session (``a`` has a preview).
     assert lines == [
-        " --parallel is experimental — looking for feedback! ",
         "nox > --parallel: running 2 · passed 0 · failed 0 · queued 0",
         "⠋ a (5s)  compiling module x",
         "⠋ b (5s)",
@@ -669,16 +672,15 @@ def test_reporter_render_header_counts() -> None:
     reporter._passed = 2
     reporter._failed = 1
     # queued = total - (passed + failed) - running = 6 - 3 - 2 = 1
-    assert reporter._render(105.0, width=0)[1] == (
+    assert reporter._render(105.0, width=0)[0] == (
         "nox > --parallel: running 2 · passed 2 · failed 1 · queued 1"
     )
     # No running sessions -> nothing is drawn.
     reporter._active = {}
     assert reporter._render(105.0, width=0) == []
-    # Narrow width hard-truncates the (plain) banner and header.
+    # Narrow width hard-truncates the (plain) header.
     reporter._active = {"a": 100.0}
-    banner, header = reporter._render(105.0, width=8)[:2]
-    assert len(banner) == 7
+    header = reporter._render(105.0, width=8)[0]
     assert len(header) == 7
     assert "\x1b" not in header
 
@@ -688,11 +690,11 @@ def test_reporter_render_truncates_to_width() -> None:
     reporter._active = {"a": 100.0}
     reporter._preview = {"a": "x" * 200}
     # Wide enough for the header plus a trimmed preview: fills width - 1.
-    assert len(reporter._render(105.0, width=20)[2]) == 19
+    assert len(reporter._render(105.0, width=20)[1]) == 19
     # No room for a preview after the header: session line only, no trailing spaces.
-    assert reporter._render(105.0, width=11)[2] == "⠋ a (5s)"
+    assert reporter._render(105.0, width=11)[1] == "⠋ a (5s)"
     # Too narrow even for the header: hard truncation to width - 1.
-    line = reporter._render(105.0, width=5)[2]
+    line = reporter._render(105.0, width=5)[1]
     assert len(line) == 4
     assert "\x1b" not in line
 
@@ -703,19 +705,7 @@ def test_reporter_render_uses_ascii_spinner_for_legacy_encoding() -> None:
         reporter = _parallel._Reporter(color=False, tty=True, total=1)
         reporter.stream = stream
         reporter._active = {"a": 100.0}
-        assert reporter._render(105.0, width=0)[2] == "| a (5s)"
-
-
-@pytest.mark.parametrize("encoding", ["cp437", "cp932", "ascii"])
-def test_reporter_banner_uses_ascii_for_legacy_encoding(encoding: str) -> None:
-    # None of these can encode the em dash in the banner text.
-    buffer = io.BytesIO()
-    with io.TextIOWrapper(buffer, encoding=encoding) as stream:
-        reporter = _parallel._Reporter(color=False, tty=False, total=1)
-        reporter.stream = stream
-        banner = reporter._banner()
-        assert "\u2014" not in banner
-        banner.encode(encoding)
+        assert reporter._render(105.0, width=0)[1] == "| a (5s)"
 
 
 @pytest.mark.parametrize("encoding", ["cp932", "ascii"])
@@ -727,7 +717,7 @@ def test_reporter_header_uses_ascii_for_legacy_encoding(encoding: str) -> None:
         reporter.stream = stream
         reporter._active = {"a": 100.0}
         reporter._skipped = 1
-        header = reporter._render(105.0, width=0)[1]
+        header = reporter._render(105.0, width=0)[0]
         assert "\u00b7" not in header
         header.encode(encoding)
 
@@ -761,7 +751,7 @@ def test_reporter_render_escapes_before_truncating() -> None:
         reporter.stream = stream
         reporter._active = {"tést": 100.0}
         reporter._preview = {"tést": "─" * 100}
-        line = reporter._render(105.0, width=40)[2]
+        line = reporter._render(105.0, width=40)[1]
         assert line.startswith("| tést (5s)  \\u2500\\u2500")
         assert len(line) == 39
         assert len(line.encode("cp1252")) == 39
@@ -772,11 +762,8 @@ def test_reporter_render_color() -> None:
     reporter._active = {"a": 100.0}
     reporter._preview = {"a": "installing"}
     reporter._skipped = 1
-    banner, header, line = reporter._render(105.0, width=0)
+    header, line = reporter._render(105.0, width=0)
     bold, dim, reset = (parse_colors(c) for c in ("bold", "thin", "reset"))
-    assert "\x1b[43m" in banner  # yellow background
-    assert "\x1b[30m" in banner  # black text
-    assert "experimental" in banner
     assert f"{bold}\x1b[35mnox > --parallel:{reset}" in header  # bold purple prefix
     assert "\x1b[34m" in header  # blue "running"
     assert "\x1b[32m" in header  # green "passed"
@@ -812,8 +799,7 @@ def test_reporter_started_and_finished(capsys: pytest.CaptureFixture[str]) -> No
             "session output\n",
         )
     out = capsys.readouterr().out
-    # Without a TTY the banner is printed once, when the reporter starts.
-    assert "--parallel is experimental" in out
+    assert "experimental" not in out
     assert "Starting session a..." in out
     assert "✓ a: success" in out
     assert "session output" in out
@@ -847,7 +833,7 @@ def test_reporter_counts_skipped_separately() -> None:
     assert reporter._passed == 0
     assert reporter._skipped == 1
     reporter._active = {"a": 100.0}
-    header = reporter._render(105.0, width=0)[1]
+    header = reporter._render(105.0, width=0)[0]
     assert "skipped 1" in header
     # queued = total - done - running = 3 - 1 - 1 = 1
     assert "queued 1" in header
@@ -993,6 +979,25 @@ def test_parse_parallel_valid(value: object, expected: int | None) -> None:
 def test_parse_parallel_invalid(value: object) -> None:
     with pytest.raises(ValueError, match="parallel"):
         _options.parse_parallel(typing.cast("typing.Any", value))
+
+
+@pytest.mark.skipif(sys.version_info < (3, 13), reason="Requires Python 3.13+")
+@pytest.mark.parametrize(("count", "expected"), [(3, 3), (None, 1)])
+def test_parallel_auto_uses_process_cpu_count(
+    monkeypatch: pytest.MonkeyPatch, count: int | None, expected: int
+) -> None:
+    monkeypatch.setattr(os, "process_cpu_count", lambda: count)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    assert _options.parse_parallel("auto") == expected
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 13), reason="Requires Python < 3.13")
+@pytest.mark.parametrize(("count", "expected"), [(8, 8), (None, 1)])
+def test_parallel_auto_falls_back_to_cpu_count(
+    monkeypatch: pytest.MonkeyPatch, count: int | None, expected: int
+) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: count)
+    assert _options.parse_parallel("auto") == expected
 
 
 def test_parallel_cli_option() -> None:

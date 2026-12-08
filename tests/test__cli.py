@@ -11,6 +11,7 @@ import typing
 from types import SimpleNamespace
 
 import packaging.requirements
+import packaging.specifiers
 import packaging.version
 import pytest
 import python_discovery
@@ -37,20 +38,29 @@ def test_get_dependencies() -> None:
         dep_list = {
             "argcomplete",
             "attrs",
+            "cachetools",
+            "colorama",
             "colorlog",
             "dependency-groups",
+            "distlib",
+            "filelock",
             "humanize",
             "jinja2",
+            "MarkupSafe",
             "nox",
             "packaging",
             "platformdirs",
+            "pluggy",
+            "pyproject-api",
             "python-discovery",
+            "tomli-w",
             "tox",
             "virtualenv",
         }
         if sys.version_info < (3, 11):
             dep_list.add("tomli")
-        assert {d.name for d in deps} == dep_list
+        # tox's typing-extensions marker varies by version
+        assert {d.name for d in deps} - {"typing-extensions"} == dep_list
 
 
 def test_get_dependencies_memoized(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -94,6 +104,25 @@ def test_version_check() -> None:
         f"{current_version.major}.{current_version.minor}.{current_version.micro + 1}"
     )
     assert not nox._cli.check_dependencies([f"nox>={plus_one}"])
+
+
+def test_version_check_mandatory_dependency_without_extras(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dependency's own mandatory (markerless) requirements must be
+    checked even when nothing requests an extra on it. ``nox`` unconditionally
+    requires ``packaging>=22``; pretend a too-old ``packaging`` is installed
+    and confirm that is caught with no extras involved anywhere."""
+    real_version = importlib.metadata.version
+
+    def fake_version(name: str) -> str:
+        if name == "packaging":
+            return "1.0"
+        return real_version(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", fake_version)
+
+    assert not nox._cli.check_dependencies(["nox"])
 
 
 def test_nox_check() -> None:
@@ -385,6 +414,33 @@ def test_run_script_mode_pip_resolution(
         else ["/fake/venv/bin/pip", "install"]
     )
     assert script_mode_exec[0][0] == [*expected, "nox", "cowsay"]
+
+
+def test_run_script_mode_nested_envdir(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    script_mode_exec: list[tuple[list[str], dict[str, str]]],
+) -> None:
+    envdir = tmp_path / "build" / ".nox"
+    fake_venv = make_fake_script_venv()
+    monkeypatch.setattr(
+        nox.virtualenv, "get_virtualenv", lambda *_args, **_kwargs: fake_venv
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        nox._cli.run_script_mode(
+            "noxfile.py",
+            envdir,
+            reuse=False,
+            dependencies=["nox"],
+            venv_backend="uv",
+            download_python="never",
+            requires_python=None,
+        )
+
+    assert excinfo.value.code == 0
+    assert envdir.is_dir()
+    assert len(script_mode_exec) == 2
 
 
 @pytest.mark.parametrize(("is_sandboxed", "backend"), [(True, "uv"), (False, "none")])
@@ -679,10 +735,36 @@ def test_run_script_mode_none_backend(
 def test_dependencies_with_version(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(nox._cli, "get_dependencies", lambda x: [x])
     monkeypatch.setattr(
-        importlib.metadata, "version", lambda x: {"nox": "2024.10.09", "uv": "0.4.5"}[x]
+        importlib.metadata,
+        "version",
+        lambda x: {"nox": "2024.10.09", "uv": "0.4.5", "virtualenv": "21.0.0b1"}[x],
     )
 
     assert nox._cli.check_dependencies(["nox", "uv"])
     assert nox._cli.check_dependencies(["nox==2024.10.09", "uv>=0.4"])
     assert nox._cli.check_dependencies(["nox<=2025", "uv~=0.4.2"])
     assert not nox._cli.check_dependencies(["nox==2024.10.10", "uv"])
+    # An installed prerelease satisfies plain specs, but PEP 440 ordering
+    # applies: a beta predates its final release.
+    assert nox._cli.check_dependencies(["nox", "virtualenv>=20.15"])
+    assert not nox._cli.check_dependencies(["nox", "virtualenv>=21"])
+
+
+def test_dependencies_with_invalid_installed_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(nox._cli, "get_dependencies", lambda x: [x])
+    monkeypatch.setattr(
+        importlib.metadata,
+        "version",
+        lambda x: {"nox": "2024.10.09", "legacy": "1.0-foo-bar"}[x],
+    )
+
+    assert not nox._cli.check_dependencies(["nox", "legacy>=1"])
+
+    # packaging 26+ returns False itself, so force the packaging<26 path
+    def raise_invalid(*args: object, **kwargs: object) -> bool:
+        raise packaging.version.InvalidVersion
+
+    monkeypatch.setattr(packaging.specifiers.SpecifierSet, "contains", raise_invalid)
+    assert not nox._cli.check_dependencies(["nox", "legacy>=1"])

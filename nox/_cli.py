@@ -17,8 +17,8 @@
 from __future__ import annotations
 
 __lazy_modules__ = {
-    "importlib",
     "importlib.metadata",
+    "nox",
     "nox._option_set",
     "nox._version",
     "nox.command",
@@ -26,14 +26,13 @@ __lazy_modules__ = {
     "nox.project",
     "nox.registry",
     "nox.virtualenv",
-    "packaging",
     "packaging.requirements",
     "packaging.specifiers",
     "packaging.utils",
+    "packaging.version",
     "pathlib",
     "shutil",
     "subprocess",
-    "urllib",
     "urllib.parse",
 }
 
@@ -49,6 +48,7 @@ from typing import TYPE_CHECKING, Literal, NoReturn, cast
 import packaging.requirements
 import packaging.specifiers
 import packaging.utils
+import packaging.version
 
 import nox.command
 import nox.registry
@@ -82,9 +82,9 @@ def execute_workflow(args: NoxConfig) -> int:
             tasks.load_nox_module,
             tasks.merge_noxfile_options,
             tasks.discover_manifest,
+            tasks.honor_usage_request,
             tasks.filter_manifest,
             tasks.honor_list_request,
-            tasks.honor_usage_request,
             tasks.run_manifest,
             tasks.print_summary,
             tasks.create_report,
@@ -120,11 +120,14 @@ def get_dependencies(
 
         dist_list = info.get_all("requires-dist") or []
         extra_list = [packaging.requirements.Requirement(mk) for mk in dist_list]
-        for extra in req.extras:
-            for ireq in extra_list:
-                if ireq.marker and not ireq.marker.evaluate({"extra": extra}):
-                    continue
-                yield from expand(ireq)
+        # "" is the base install (no extra)
+        wanted_extras = {"", *req.extras}
+        for ireq in extra_list:
+            if ireq.marker and not any(
+                ireq.marker.evaluate({"extra": extra}) for extra in wanted_extras
+            ):
+                continue
+            yield from expand(ireq)
 
     yield from expand(req)
 
@@ -150,7 +153,14 @@ def check_dependencies(dependencies: list[str]) -> bool:
     for dep in expanded_deps:
         if dep.specifier:
             version = importlib.metadata.version(dep.name)
-            if not dep.specifier.contains(version):
+            # prereleases=True so an installed prerelease still matches plain
+            # specs like ">=1" (packaging<26 rejects it by default); PEP 440
+            # ordering (beta < final) still applies.
+            try:
+                if not dep.specifier.contains(version, prereleases=True):
+                    return False
+            # packaging<26 raises on non-PEP 440 versions instead of returning False
+            except packaging.version.InvalidVersion:
                 return False
         if dep.url:
             dist = importlib.metadata.distribution(dep.name)
@@ -283,7 +293,7 @@ def run_script_mode(
     download_python: Literal["auto", "never", "always"],
     requires_python: str | None,
 ) -> NoReturn:
-    envdir.mkdir(exist_ok=True)
+    envdir.mkdir(parents=True, exist_ok=True)
     noxenv = envdir.joinpath("_nox_script_mode")
 
     venv = _make_env(

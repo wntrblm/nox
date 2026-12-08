@@ -8,6 +8,13 @@ on:
 
 env:
   FORCE_COLOR: "1"
+  # conda.anaconda.org rate-limits shared CI IPs (HTTP 429), and its sharded
+  # repodata fetch bypasses conda's retry settings, so a single 429 kills the
+  # solve. Resolve conda-forge via the prefix.dev mirror, which isn't throttled.
+  CONDA_CHANNEL_ALIAS: "https://prefix.dev"
+  # Defense in depth: retry the non-sharded repodata fetches with backoff too.
+  CONDA_REMOTE_MAX_RETRIES: "8"
+  CONDA_REMOTE_BACKOFF_FACTOR: "4"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -50,27 +57,28 @@ jobs:
           python-version: ${{ matrix.python-version }}
           allow-prereleases: true
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.0.1
+        uses: astral-sh/setup-uv@v10.4.0
       - name: Set up Miniconda
         uses: conda-incubator/setup-miniconda@v4
         if: matrix.python-version == '3.14'
         with:
+          miniforge-version: latest
           channels: conda-forge
           conda-remove-defaults: true
-          conda-version: '26.7.1'
           activate-environment:
       - name: Install Nox-under-test (uv)
         run:  uv pip install --system .
-      - name: Run tests on ${{ matrix.os }}
-        run: nox --session "tests-${{ matrix.python-version }}" -- --durations=10
-      - name: Run min-version tests on ${{ matrix.os }}
-        run: nox --session minimums --force-python="${{ matrix.python-version }}" -- --durations=10
-      - name: Run Conda tests
-        if: matrix.python-version == '3.14'
-        run: nox --session "conda_tests" -- --durations=5
-      - name: Run rattler tests
-        if: matrix.python-version == '3.12'
-        run: uv run --with py-rattler nox --session "rattler_tests" -- --durations=5
+      - parallel:
+          - name: Run tests on ${{ matrix.os }}
+            run: nox --session "tests-${{ matrix.python-version }}" -- --durations=10
+          - name: Run min-version tests on ${{ matrix.os }}
+            run: nox --session minimums --force-python="${{ matrix.python-version }}" -- --durations=10
+          - name: Run Conda tests
+            if: matrix.python-version == '3.14'
+            run: nox --session "conda_tests" -- --durations=5
+          - name: Run rattler tests
+            if: matrix.python-version == '3.12'
+            run: uv run --with py-rattler nox --session "rattler_tests" -- --durations=5
       - name: Save coverage report
         uses: actions/upload-artifact@v7
         with:
@@ -92,7 +100,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: msys2/setup-msys2@v2.32.0
+      - uses: msys2/setup-msys2@v2.34.0
         with:
           msystem: MINGW64
           update: true
@@ -105,7 +113,7 @@ jobs:
             mingw-w64-x86_64-python-virtualenv
             mingw-w64-x86_64-gcc
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.0.1
+        uses: astral-sh/setup-uv@v10.4.0
       - name: Install Nox-under-test
         run: python -m pip install .
       # Force virtualenv so the session venv stays a MinGW interpreter
@@ -137,7 +145,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.0.1
+        uses: astral-sh/setup-uv@v10.4.0
       - name: Install Nox-under-test
         run:  uv pip install --system .
       - name: Download individual coverage reports
@@ -175,7 +183,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Setup uv
-        uses: astral-sh/setup-uv@v10.0.1
+        uses: astral-sh/setup-uv@v10.4.0
       - name: Install Nox-under-test
         run:  uv pip install --system .
       - name: Docs

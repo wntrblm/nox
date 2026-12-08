@@ -90,9 +90,23 @@ def finalize(config: NoxConfig) -> None:
             raise ValueError(msg)
         config.set_value("force_venv_backend", "none", Source.COMMAND_LINE)
 
-    if config.forcecolor and config.nocolor:
+    # NO_COLOR and FORCE_COLOR only provide the defaults of the two color flags,
+    # so only passing both flags is a conflict. A flag overrides the opposite
+    # environment variable, and NO_COLOR wins when both variables are set.
+    forcecolor_flag = (
+        config.forcecolor and config.provenance("forcecolor") is Source.COMMAND_LINE
+    )
+    nocolor_flag = (
+        config.nocolor and config.provenance("nocolor") is Source.COMMAND_LINE
+    )
+    if forcecolor_flag and nocolor_flag:
         raise ArgumentError(None, "Can not specify both --no-color and --force-color.")
-    config.color = config.forcecolor or (not config.nocolor and sys.stdout.isatty())
+    if forcecolor_flag:
+        config.color = True
+    elif config.nocolor:
+        config.color = False
+    else:
+        config.color = config.forcecolor or sys.stdout.isatty()
 
 
 def merge_noxfile_options(config: NoxConfig, noxfile_config: NoxfileOptions) -> None:

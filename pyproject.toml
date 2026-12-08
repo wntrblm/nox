@@ -6,7 +6,7 @@ requires = [
 
 [project]
 name = "nox"
-version = "2026.08.17"
+version = "2026.10.20"
 description = "Flexible test automation."
 readme = "README.md"
 keywords = [
@@ -47,7 +47,7 @@ dependencies = [
   "humanize>=4",
   "packaging>=22",
   "platformdirs>=2",
-  "python-discovery>=1",
+  "python-discovery>=1.1",
   "tomli>=1.1; python_version<'3.11'",
   "virtualenv>=20.15; python_version<'3.15'",
   "virtualenv>=21; python_version>='3.15'",
@@ -56,7 +56,7 @@ optional-dependencies.pbs = [
   "pbs-installer[all]>=2025.1.6",
 ]
 optional-dependencies.rattler = [
-  "py-rattler>=0.16",
+  "py-rattler>=0.26",
 ]
 optional-dependencies.tox-to-nox = [
   "jinja2",

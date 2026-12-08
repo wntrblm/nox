@@ -23,11 +23,12 @@ their ``requires=`` dependency graph and never executes a session itself.
 from __future__ import annotations
 
 __lazy_modules__ = {
-    "colorlog",
     "colorlog.escape_codes",
+    "concurrent.futures",
     "copy",
     "io",
     "json",
+    "nox",
     "shutil",
     "signal",
     "subprocess",
@@ -83,9 +84,6 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
 
 # How long a child gets to exit after SIGTERM before it is SIGKILLed.
 _TERMINATE_TIMEOUT = 2.0
-
-_EXPERIMENTAL = "--parallel is experimental — looking for feedback!"
-_ASCII_EXPERIMENTAL = _EXPERIMENTAL.replace("—", "-")
 
 
 @functools.cache
@@ -187,21 +185,11 @@ class _Reporter:
         if self.tty:  # pragma: no cover - requires a live TTY
             self._thread = threading.Thread(target=self._run, daemon=True)
             self._thread.start()
-        else:
-            # No live board to carry the banner; print it once instead.
-            self._write(self._banner() + "\n")
-            self.stream.flush()
         return self
 
     def _write(self, text: str) -> None:
         """Write *text*, escaping anything the console encoding cannot represent."""
         self.stream.write(_escape(text, self.stream.encoding))
-
-    def _banner(self, width: int = 0) -> str:
-        text = _fallback(_EXPERIMENTAL, _ASCII_EXPERIMENTAL, self.stream.encoding)
-        if width and len(text) + 2 > width - 1:
-            return text[: width - 1]
-        return self._c(f" {text} ", "bg_yellow", "black")
 
     def __exit__(self, *exc: object) -> None:
         self._stop.set()
@@ -237,7 +225,7 @@ class _Reporter:
         if width and len(plain_header) > width - 1:
             # Too narrow for the styled header; truncate the plain text instead.
             header = plain_header[: width - 1]
-        lines = [self._banner(width), header]
+        lines = [header]
 
         encoding = self.stream.encoding
         frame = _spinner_frame(self._spin, encoding)
