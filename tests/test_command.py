@@ -352,10 +352,17 @@ def _make_executable(directory: Path) -> Path:
 
 
 @pytest.mark.parametrize("in_outer_path", [False, True])
+@pytest.mark.parametrize("path_key", ["PATH", "Path"])
 def test_run_env_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, in_outer_path: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path_key: str,
+    *,
+    in_outer_path: bool,
 ) -> None:
     # The PATH the command runs with is searched before Nox's own PATH.
+    if path_key == "Path":
+        monkeypatch.setattr(nox.command, "_PLATFORM", "win32")
     env_executable = _make_executable(tmp_path / "env")
     outer_dir = tmp_path / "outer"
     if in_outer_path:
@@ -367,7 +374,9 @@ def test_run_env_path(
     with mock.patch("nox.command.popen") as mock_command:
         mock_command.return_value = (0, "")
         nox.command.run(
-            [env_executable.name], silent=True, env={"PATH": str(env_executable.parent)}
+            [env_executable.name],
+            silent=True,
+            env={path_key: str(env_executable.parent)},
         )
 
     assert mock_command.call_args.args[0] == [str(env_executable)]

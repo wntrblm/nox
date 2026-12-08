@@ -174,9 +174,16 @@ def run(
     cmd, args = args[0], args[1:]
     full_cmd = f"{cmd} {_shlex_join(args)}"
 
-    cmd_path = which(
-        os.fspath(cmd), paths, env_path=env.get("PATH") if env is not None else None
-    )
+    env_path = None
+    if env is not None:
+        if _PLATFORM.startswith("win"):
+            env_path = next(
+                (value for key, value in env.items() if key.upper() == "PATH"), None
+            )
+        else:
+            env_path = env.get("PATH")
+
+    cmd_path = which(os.fspath(cmd), paths, env_path=env_path)
     str_args = [os.fspath(arg) for arg in args]
 
     if log:
