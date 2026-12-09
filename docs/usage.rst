@@ -169,7 +169,12 @@ Note that using this option does not change the backend for sessions where ``ven
    as ``uv pip`` is used to install programs instead. If you need to manually
    interact with pip, you should install it with ``session.install("pip")``.
 
-Backends that could be missing (``uv``, ``conda``, ``mamba``, ``micromamba``, and ``rattler``) can have a fallback using ``|``, such as ``uv|virtualenv`` or ``micromamba|mamba|conda``. This will use the first item that is available on the users system.
+Backends that could be missing (``uv``, ``conda``, ``mamba``, ``micromamba``, and ``rattler``) can have a fallback using ``|``, such as ``uv|virtualenv`` or ``micromamba|mamba|conda``. This will use the first item that is available on the user’s system.
+
+Quote the fallback chain on the command line so the shell passes it as one
+argument instead of treating ``|`` as a pipeline::
+
+    nox --default-venv-backend "uv|virtualenv"
 
 If you need to check to see which backend was selected, you can access it via
 ``session.venv_backend`` in your noxfile.
