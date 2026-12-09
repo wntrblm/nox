@@ -42,7 +42,8 @@ To list sessions grouped by tag, without running them, use ``--list-tags``:
     nox --list-tags
 
 Sessions with multiple tags appear under each of them. As in ``nox --list``,
-``*`` marks selected sessions and ``-`` marks skipped sessions.
+the noxfile docstring is shown first, ``*`` marks selected sessions, and ``-``
+marks skipped sessions. ``--list-tags`` does not support ``--json``.
 
 To get more information about one particular session at a time, you can use ``--usage``:
 

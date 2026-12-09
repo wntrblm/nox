@@ -331,12 +331,17 @@ def _produce_tag_listing(manifest: Manifest, global_config: NoxConfig) -> None:
         print("No tagged sessions found.")
         return
 
+    if manifest.module_docstring:
+        print(manifest.module_docstring.strip(), end="\n\n")
+
     reset = parse_colors("reset") if global_config.color else ""
     selected_color = parse_colors("cyan") if global_config.color else ""
     skipped_color = parse_colors("white") if global_config.color else ""
 
     print(f"Tags defined in {global_config.noxfile}:\n")
-    for tag, sessions in sorted(sessions_by_tag.items()):
+    for tag, sessions in sorted(
+        sessions_by_tag.items(), key=lambda item: (item[0].casefold(), item[0])
+    ):
         print(f"{tag}:")
         for name, description, selected in sessions:
             marker = "*" if selected else "-"
@@ -369,7 +374,7 @@ def _produce_json_listing(manifest: Manifest, global_config: NoxConfig) -> None:
 
 
 def honor_list_request(manifest: Manifest, global_config: NoxConfig) -> Manifest | int:
-    """If --list was passed, simply list the manifest and exit cleanly.
+    """If --list or --list-tags was passed, list the manifest and exit cleanly.
 
     Args:
         manifest (~.Manifest): The manifest of sessions to be run.
@@ -383,6 +388,10 @@ def honor_list_request(manifest: Manifest, global_config: NoxConfig) -> Manifest
         global_config.list_sessions or global_config.list_tags or global_config.json
     ):
         return manifest
+
+    if global_config.json and global_config.list_tags:
+        logger.error("Cannot combine --list-tags with --json")
+        return 3
 
     # JSON output requires list sessions also be specified
     if global_config.json and not global_config.list_sessions:

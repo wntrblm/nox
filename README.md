@@ -68,6 +68,12 @@ python3 -m pip install --user nox
 nox -l/--list
 ```
 
+### List sessions grouped by tag
+
+```shell
+nox --list-tags
+```
+
 ### Get help on a particular session (if it has a docstring)
 
 ```shell

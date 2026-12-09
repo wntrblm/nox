@@ -652,6 +652,7 @@ def test_honor_list_tags_request(
             True,
         ),
     ]
+    manifest.module_docstring = None
     assert tasks.honor_list_request(manifest, global_config=config) == 0
     output = capsys.readouterr().out
     assert output.index("check:") < output.index("format:") < output.index("lint:")
@@ -677,8 +678,41 @@ def test_honor_list_tags_without_tags(
     manifest.list_all_sessions.return_value = [
         (argparse.Namespace(friendly_name="test", description=None, tags=[]), True)
     ]
+    manifest.module_docstring = None
     assert tasks.honor_list_request(manifest, global_config=config) == 0
     assert capsys.readouterr().out == "No tagged sessions found.\n"
+
+
+def test_honor_list_tags_docstring_and_case(
+    capsys: pytest.CaptureFixture[builtins.str],
+) -> None:
+    config = _options.options.namespace(
+        list_tags=True, noxfile="noxfile.py", color=False
+    )
+    manifest = mock.create_autospec(Manifest)
+    manifest.list_all_sessions.return_value = [
+        (
+            argparse.Namespace(
+                friendly_name="s", description=None, tags=["lint", "Format", "check"]
+            ),
+            True,
+        )
+    ]
+    manifest.module_docstring = "Hello I'm a docstring"
+    assert tasks.honor_list_request(manifest, global_config=config) == 0
+    output = capsys.readouterr().out
+    assert output.startswith("Hello I'm a docstring\n\nTags defined in")
+    assert output.index("check:") < output.index("Format:") < output.index("lint:")
+
+
+def test_refuse_json_list_tags_request(caplog: pytest.LogCaptureFixture) -> None:
+    config = _options.options.namespace(
+        list_sessions=True, list_tags=True, noxfile="noxfile.py", json=True
+    )
+    manifest = mock.create_autospec(Manifest)
+    assert tasks.honor_list_request(manifest, global_config=config) == 3
+    (record,) = caplog.records
+    assert record.message == "Cannot combine --list-tags with --json"
 
 
 def test_filter_manifest_list_tags_with_no_default_sessions() -> None:

@@ -491,7 +491,10 @@ class NoxConfig(NoxfileOptions):
             "--json",
             group="sessions",
             forward=Forward.NEVER,
-            help="JSON output formatting. Requires list-sessions currently.",
+            help=(
+                "JSON output formatting. Requires --list-sessions; not supported"
+                " with --list-tags."
+            ),
         ),
     )
     extra_pythons: list[str] | tuple[str, ...] | None = attrs.field(
