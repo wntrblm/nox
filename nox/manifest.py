@@ -429,10 +429,14 @@ class Manifest:
         # Edge case: If the parameters made it such that there were no valid
         # calls, add an empty, do-nothing session.
         if not calls:
+            null_func = Func(
+                _null_session_func_,
+                python=False,
+                tags=getattr(func, "tags", None),
+                default=getattr(func, "default", True),
+            )
             sessions.append(
-                SessionRunner(
-                    name, [], _null_session_func, self._config, self, multi=multi
-                )
+                SessionRunner(name, [], null_func, self._config, self, multi=multi)
             )
 
         # Return the list of sessions.

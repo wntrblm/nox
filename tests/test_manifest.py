@@ -419,7 +419,32 @@ def test_add_session_parametrized_noop() -> None:
 
     session = manifest["my_session"]
 
-    assert session.func == _null_session_func
+    assert session.func.func is _null_session_func.func
+
+
+def test_add_session_parametrized_noop_keeps_tags_and_default() -> None:
+    manifest = Manifest({}, create_mock_config())
+
+    @nox.parametrize("param", ())
+    def my_session(session: nox.Session, param: object) -> None:
+        pass
+
+    for session in manifest.make_session(
+        "my_session", Func(my_session, python=None, tags=["lint"], default=False)
+    ):
+        manifest.add_session(session)
+
+    assert manifest["my_session"].tags == ["lint"]
+    manifest.filter_by_default()
+    assert len(manifest) == 0
+
+    manifest = Manifest({}, create_mock_config())
+    for session in manifest.make_session(
+        "my_session", Func(my_session, python=None, tags=["lint"])
+    ):
+        manifest.add_session(session)
+    manifest.filter_by_tags(["lint"])
+    assert [session.name for session in manifest] == ["my_session"]
 
 
 def test_add_dependencies_with_empty_parametrize() -> None:
