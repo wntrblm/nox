@@ -485,7 +485,7 @@ Install packages with conda:
 
 .. code-block:: python
 
-    session.conda_install("pytest", channels=["conda-forge"])
+    session.conda_install("pytest", channel="conda-forge")
 
 It is possible to install packages with pip into the conda environment, but
 it's a best practice to only install pip packages with the ``--no-deps`` option.
