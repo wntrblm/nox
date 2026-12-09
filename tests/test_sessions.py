@@ -410,6 +410,29 @@ class TestSession:
         assert result
         assert result.strip() == "custom tool"
 
+    def test_run_finds_program_on_windows_mixed_case_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(nox.command, "_PLATFORM", "win32")
+        monkeypatch.setattr(nox.virtualenv, "_PLATFORM", "win32")
+        session, runner = self.make_session_and_runner()
+        runner.venv = nox.virtualenv.PassthroughEnv()
+        name = "tool.bat" if sys.platform.startswith("win") else "tool"
+        tool = tmp_path / name
+        tool.write_text(
+            "@echo custom tool\n"
+            if name.endswith(".bat")
+            else "#!/bin/sh\necho custom tool\n",
+            encoding="utf-8",
+        )
+        tool.chmod(0o700)
+        session.env["Path"] = os.pathsep.join([str(tmp_path), os.environ["PATH"]])
+
+        result = session.run(name, silent=True)
+
+        assert result
+        assert result.strip() == "custom tool"
+
     def test_by_default_all_invocation_env_vars_are_passed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

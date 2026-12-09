@@ -551,9 +551,8 @@ class ProcessEnv(abc.ABC):
         the outer environment be excluded. The initial env can be empty.
         """
 
-        computed_env = {**self.env, **env}
-        if include_outer_env:
-            computed_env = {**os.environ, **computed_env}
+        outer_env: Mapping[str, str] = os.environ if include_outer_env else {}
+        computed_env = _merge_env(outer_env, self.env, env)
         if self.bin_paths:
             path_parts = [*self.bin_paths]
             prior_path = computed_env.get("PATH")
@@ -561,6 +560,22 @@ class ProcessEnv(abc.ABC):
                 path_parts.append(prior_path)
             computed_env["PATH"] = os.pathsep.join(path_parts)
         return computed_env
+
+
+def _merge_env(*envs: Mapping[str, str | None]) -> dict[str, str | None]:
+    """
+    Merge environments, later ones winning. Windows keys are case-insensitive,
+    so there a later key replaces any earlier key with other casing, and the
+    ``PATH`` key is always spelled ``PATH``.
+    """
+    if not _PLATFORM.startswith("win"):
+        return {k: v for e in envs for k, v in e.items()}
+
+    merged: dict[str, tuple[str, str | None]] = {}
+    for e in envs:
+        for k, v in e.items():
+            merged[k.upper()] = ("PATH" if k.upper() == "PATH" else k, v)
+    return dict(merged.values())
 
 
 class PassthroughEnv(ProcessEnv):

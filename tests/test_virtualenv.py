@@ -155,6 +155,22 @@ def test_process_env_get_env_exclude_outer() -> None:
     assert env["PATH"] == "/test/bin"
 
 
+def test_process_env_get_env_windows_path_case(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(nox.virtualenv, "_PLATFORM", "win32")
+    monkeypatch.setenv("PATH", "/outer")
+    monkeypatch.setenv("SOME_VAR", "outer")
+    penv = nox.virtualenv.PassthroughEnv(
+        bin_paths=["/test/bin"], env={"Path": "/session"}
+    )
+    env = penv._get_env({"some_var": "call"})
+    assert env["PATH"] == os.pathsep.join(["/test/bin", "/session"])
+    assert "Path" not in env
+    assert env["some_var"] == "call"
+    assert "SOME_VAR" not in env
+
+
 def test_ensure_gitignore_creates_file(tmp_path: Path) -> None:
     envdir = tmp_path.joinpath(".nox")
     location = envdir.joinpath("session")
