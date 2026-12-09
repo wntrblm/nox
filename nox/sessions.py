@@ -965,7 +965,8 @@ class Session:
         Args:
             target (str): The session name to notify, as used for ``nox -s``.
                 Passing the decorated function object is not currently
-                supported.
+                supported. For a session without a custom name, you can
+                pass the decorated function's ``__name__`` instead.
             posargs (Optional[Iterable[str]]): If given, sets the positional
                 arguments *only* for the queued session. Otherwise, the
                 standard globally available positional arguments will be
