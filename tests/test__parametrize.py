@@ -308,7 +308,7 @@ def test_generate_calls_simple() -> None:
     # Make sure wrapping was done correctly.
     for call in calls:
         assert call.some_prop == 42  # type: ignore[attr-defined]
-        assert call.__name__ == "f"  # type: ignore[attr-defined]
+        assert call.__name__ == "f"
 
 
 def test_generate_calls_multiple_args() -> None:
