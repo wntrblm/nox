@@ -34,7 +34,7 @@ from nox import _options, sessions, tasks
 from nox.manifest import WARN_PYTHONS_IGNORED, Manifest
 
 if typing.TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable
     from types import ModuleType
 
 RESOURCES = os.path.join(os.path.dirname(__file__), "resources")
@@ -128,20 +128,6 @@ def test_load_nox_module_os_error(caplog: pytest.LogCaptureFixture) -> None:
         version_checker.side_effect = OSError
         assert tasks.load_nox_module(config) == 2
         assert f"Failed to load Noxfile {noxfile}" in caplog.text
-
-
-@pytest.fixture(autouse=True)
-def reset_needs_version() -> Generator[None, None, None]:
-    """Do not leak ``nox.needs_version`` between tests."""
-    try:
-        yield
-    finally:
-        nox.needs_version = None
-
-
-@pytest.fixture
-def reset_global_nox_options() -> None:
-    nox.options = _options.NoxfileOptions()
 
 
 def test_load_nox_module_needs_version_static(tmp_path: Path) -> None:
@@ -404,7 +390,6 @@ def test_filter_manifest_tags_not_found(
     assert "Tag selection caused no sessions to be selected." in caplog.text
 
 
-@pytest.mark.usefixtures("reset_global_nox_options")
 def test_merge_tags(generate_noxfile_options: Callable[..., str]) -> None:
     @nox.session(tags=["foobar"])
     def testing() -> None:

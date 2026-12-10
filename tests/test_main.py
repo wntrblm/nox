@@ -1278,10 +1278,6 @@ def test_main_noxfile_options_reuse_venv_compat_check(
         noxfile_path = generate_noxfile_options(reuse_venv=reuse_venv)
     cmd_args += ["--noxfile", str(noxfile_path)]
 
-    # Reset nox.options
-    monkeypatch.setattr(nox._options, "noxfile_options", nox._options.NoxfileOptions())
-    monkeypatch.setattr(nox, "options", nox._options.noxfile_options)
-
     # Execute
     monkeypatch.setattr(sys, "argv", cmd_args)
     with mock.patch(
