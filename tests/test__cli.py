@@ -17,6 +17,7 @@ import pytest
 import python_discovery
 
 import nox._cli
+import nox._options
 import nox.virtualenv
 
 if typing.TYPE_CHECKING:
@@ -507,6 +508,57 @@ def test_main_restores_outer_pythonpath(
 
     assert os.environ["PYTHONPATH"] == "/outer/packages"
     assert "NOX_OUTER_PYTHONPATH" not in os.environ
+
+
+@pytest.mark.parametrize(
+    ("noxfile_verbose", "cli_args", "expected"),
+    [
+        (False, [], False),
+        (True, [], True),
+        (False, ["--verbose"], True),
+        (True, ["--no-verbose"], False),
+    ],
+)
+@pytest.mark.usefixtures("script_mode_exec")
+def test_script_mode_verbose(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    noxfile_verbose: bool,
+    cli_args: list[str],
+    expected: bool,
+) -> None:
+    noxfile = tmp_path / "script.py"
+    noxfile.write_text(
+        '# /// script\n# requires-python = ">=3.10"\n# ///\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(nox, "options", nox._options.NoxfileOptions())
+    nox.options.verbose = noxfile_verbose
+    monkeypatch.setenv("NOX_SCRIPT_MODE", "reuse")
+    monkeypatch.setattr(
+        sys, "argv", [str(noxfile), "--envdir", str(tmp_path), *cli_args]
+    )
+    monkeypatch.setattr(nox._cli, "get_main_filename", lambda: str(noxfile))
+    monkeypatch.setattr(nox._cli, "check_dependencies", lambda _deps: False)
+    monkeypatch.setattr(
+        nox._cli,
+        "_venv_python_version",
+        lambda venv: "3.9.0" if venv._reused else "3.12.0",
+    )
+
+    calls: list[tuple[object, object]] = []
+
+    def fake_get_virtualenv(*_args: object, **kwargs: object) -> SimpleNamespace:
+        reuse = kwargs["reuse_existing"]
+        calls.append((reuse, kwargs.get("verbose", False)))
+        return make_fake_script_venv(_reused=reuse)
+
+    monkeypatch.setattr(nox.virtualenv, "get_virtualenv", fake_get_virtualenv)
+
+    with pytest.raises(SystemExit) as excinfo:
+        nox.main()
+
+    assert excinfo.value.code == 0
+    assert calls == [(True, expected), (False, expected)]
 
 
 @pytest.mark.parametrize(

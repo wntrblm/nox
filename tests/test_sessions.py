@@ -1390,6 +1390,18 @@ class TestSessionRunner:
         assert runner.venv.interpreter == "coolpython"
         assert runner.venv.reuse_existing is True
 
+    @pytest.mark.parametrize("verbose", [False, True])
+    def test__create_venv_verbose(self, *, verbose: bool) -> None:
+        # ``--verbose`` logs the command that creates the virtualenv.
+        runner = self.make_runner()
+        runner.global_config.verbose = verbose
+
+        with mock.patch("nox.virtualenv.nox.command.run") as run:
+            runner._create_venv()
+
+        _args, kwargs = run.call_args
+        assert kwargs["log"] is verbose
+
     def test__create_venv_unexpected_venv_backend(self) -> None:
         runner = self.make_runner()
         runner.func.venv_backend = "somenewenvtool"

@@ -385,12 +385,12 @@ def test_conda_env_create_verbose(
     _args, kwargs = mock_run.call_args
     assert kwargs["log"] is False
 
-    nox.options.verbose = True
+    venv, _dir = make_conda(verbose=True)
     with mock.patch("nox.virtualenv.nox.command.run") as mock_run:
         venv.create()
 
     _args, kwargs = mock_run.call_args
-    assert kwargs["log"]
+    assert kwargs["log"] is True
 
 
 @pytest.mark.parametrize(
@@ -1579,6 +1579,30 @@ def test_create_venv_backend(
 ) -> None:
     venv, _dir = make_one(venv_backend="venv")
     venv.create()
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_create_verbose(
+    make_one: Callable[..., tuple[VirtualEnv, Path]], *, verbose: bool
+) -> None:
+    venv, _dir = make_one(verbose=verbose)
+    with mock.patch("nox.virtualenv.nox.command.run") as mock_run:
+        venv.create()
+
+    _args, kwargs = mock_run.call_args
+    assert kwargs["log"] is verbose
+
+
+def test_get_virtualenv_verbose(tmp_path: Path) -> None:
+    venv = nox.virtualenv.get_virtualenv(
+        "virtualenv",
+        download_python="never",
+        envdir=str(tmp_path),
+        reuse_existing=False,
+        verbose=True,
+    )
+    assert isinstance(venv, nox.virtualenv.VirtualEnv)
+    assert venv.verbose is True
 
 
 @pytest.mark.skipif(IS_WINDOWS, reason="Not testing multiple interpreters on Windows.")

@@ -1116,6 +1116,7 @@ class EnvRunner:
             reuse_existing=self.reuse_existing_venv(),
             interpreter=self.func.python,
             venv_params=self.func.venv_params,
+            verbose=self.global_config.verbose,
         )
 
         self.venv.create()
