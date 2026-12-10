@@ -95,6 +95,8 @@ def test_skipinstall(makeconfig: Callable[[str], str]) -> None:
         )
     )
 
+    compile(result, "noxfile.py", "exec")
+
     assert (
         result
         == textwrap.dedent(
@@ -104,6 +106,7 @@ def test_skipinstall(makeconfig: Callable[[str], str]) -> None:
 
     @nox.session(python='python{PYTHON_VERSION}')
     def py{PYTHON_VERSION_NODOT}(session):
+        pass
     """
         ).lstrip()
     )
