@@ -1219,6 +1219,12 @@ class TestSession:
 
 
 class TestSessionRunner:
+    @pytest.fixture(autouse=True)
+    def _isolate_envdir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # make_runner puts envdir next to a noxfile in the cwd; some tests
+        # create a real venv there, which races under xdist.
+        monkeypatch.chdir(tmp_path)
+
     def make_runner(self) -> nox.sessions.SessionRunner:
         func = mock.Mock()
         func.python = None
