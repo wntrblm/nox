@@ -375,6 +375,21 @@ class NoxfileOptions(_option_set.OptionsBase):
             help="Stop after the first error.",
         ),
     )
+    hyphenated_session_names: bool = attrs.field(
+        default=False,
+        validator=av_bool,
+        metadata=opt(
+            "--hyphenated-session-names",
+            negative_flags=("--no-hyphenated-session-names",),
+            group="sessions",
+            help=(
+                "Name parametrized sessions with hyphens instead of punctuation,"
+                " so ``tests-3.14(resolution='highest')`` is listed as"
+                " ``tests-3.14-resolution-highest``. The original names can still"
+                " be used to select sessions."
+            ),
+        ),
+    )
     tags: list[str] | tuple[str, ...] | None = attrs.field(
         default=None,
         validator=av_opt_list_str,
