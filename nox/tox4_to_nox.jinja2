@@ -30,4 +30,9 @@ def {{fixname(envname)}}(session):
     {%- for command in envconfig.commands %}
     session.run({{command}})
     {%- endfor %}
+
+    {%- if envconfig.description == '' and not envs and not envconfig.deps
+        and envconfig.skip_install and not envconfig.change_dir and not envconfig.commands %}
+    pass
+    {%- endif %}
 {% endfor %}
