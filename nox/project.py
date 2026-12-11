@@ -162,8 +162,11 @@ def python_versions(
         PYTHON_VERSIONS = nox.project.python_versions(PYPROJECT, max_version="3.13")
     """
     classifiers = pyproject.get("project", {}).get("classifiers", [])
+    max_release, max_version_free_threaded = (
+        _parse_max_version(max_version) if max_version is not None else ((), False)
+    )
     if free_threaded is None:
-        free_threaded = (max_version or "").endswith("t") or any(
+        free_threaded = max_version_free_threaded or any(
             c.startswith("Programming Language :: Python :: Free Threading")
             for c in classifiers
         )
@@ -207,12 +210,6 @@ def python_versions(
         raise ValueError(msg)
     min_version = max(lower_bounds)
 
-    max_version_free_threaded = max_version.endswith("t")
-    try:
-        max_release = packaging.version.Version(max_version.removesuffix("t")).release
-    except packaging.version.InvalidVersion:
-        msg = f"Invalid max_version {max_version!r}"
-        raise ValueError(msg) from None
     major, max_minor_version = (*max_release, 0)[:2]
     if major != 3:
         msg = f"max_version must be a Python 3 version, got {max_version!r}"
@@ -231,6 +228,25 @@ def python_versions(
         msg = f'"project.requires-python" excludes every version up to {max_version}'
         raise ValueError(msg)
     return _with_free_threaded(versions, free_threaded=free_threaded)
+
+
+def _parse_max_version(max_version: str) -> tuple[tuple[int, ...], bool]:
+    """
+    Return the release tuple and whether it has a free-threaded ``t`` suffix.
+    The full value is parsed first, so a local label like ``+git`` keeps its
+    ``t``.
+    """
+    try:
+        return packaging.version.Version(max_version).release, False
+    except packaging.version.InvalidVersion:
+        pass
+    if max_version.endswith("t"):
+        try:
+            return packaging.version.Version(max_version[:-1]).release, True
+        except packaging.version.InvalidVersion:
+            pass
+    msg = f"Invalid max_version {max_version!r}"
+    raise ValueError(msg)
 
 
 def _with_free_threaded(versions: list[str], *, free_threaded: bool) -> list[str]:

@@ -249,7 +249,9 @@ def test_python_range_max_version_not_python3(max_version: str) -> None:
         python_versions(pyproject, max_version=max_version)
 
 
-@pytest.mark.parametrize("max_version", ["3.14rc1", "3.14a2", "3.14.0b1", "3.14.1"])
+@pytest.mark.parametrize(
+    "max_version", ["3.14rc1", "3.14a2", "3.14.0b1", "3.14.1", "3.14.1+git", "3.14.1+t"]
+)
 def test_python_range_prerelease_max_version(max_version: str) -> None:
     pyproject = {"project": {"requires-python": ">=3.12"}}
 
