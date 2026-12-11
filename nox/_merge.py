@@ -87,7 +87,7 @@ def finalize(config: NoxConfig) -> None:
     if config.no_venv:
         if config.force_venv_backend not in {None, "none"}:
             msg = "You can not use `--no-venv` with a non-none `--force-venv-backend`"
-            raise ValueError(msg)
+            raise ArgumentError(None, msg)
         config.set_value("force_venv_backend", "none", Source.COMMAND_LINE)
 
     # NO_COLOR and FORCE_COLOR only provide the defaults of the two color flags,
