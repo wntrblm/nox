@@ -246,7 +246,10 @@ class Manifest:
             KeyError: If any depended-on sessions are not found.
             ~nox._resolver.CycleError: If a dependency cycle is encountered.
         """
-        sessions_by_id = self.all_sessions_by_signature
+        sessions_by_id = {
+            _normalize_arg(signature): session
+            for signature, session in self.all_sessions_by_signature.items()
+        }
 
         # For each session that was parametrized from a list of Pythons, create a fake
         # parent session that depends on it.
