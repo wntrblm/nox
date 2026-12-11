@@ -23,6 +23,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from nox import registry, tasks
+from nox._options import NoxConfig
+
 # Jinja2 might be missing
 tox_to_nox = pytest.importorskip("nox.tox_to_nox")
 
@@ -474,6 +477,57 @@ def test_dotted_envname(makeconfig: Callable[[str], str]) -> None:
         """
         ).lstrip()
     )
+
+
+@pytest.mark.parametrize(
+    ("envs", "session_names"),
+    [
+        ("import", {"_import": "import"}),
+        ("__debug__", {"__debug___2": "__debug__"}),
+        ("__name__, __file__", {"__file___2": "__file__", "__name___2": "__name__"}),
+        ("nox, tests", {"nox_2": "nox", "tests": "tests"}),
+        (
+            "test-docs, test_docs, test_docs_2",
+            {
+                "test_docs": "test_docs",
+                "test_docs_2": "test_docs_2",
+                "test_docs_3": "test-docs",
+            },
+        ),
+        # Python normalizes fullwidth letters in identifiers.
+        (
+            "nox, \uff4e\uff4f\uff58, nox_2",
+            {"nox_2": "nox_2", "nox_3": "nox", "nox_4": "\uff4e\uff4f\uff58"},
+        ),
+    ],
+)
+def test_envnames_generate_loadable_sessions(
+    makeconfig: Callable[[str], str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    envs: str,
+    session_names: dict[str, str],
+) -> None:
+    # tox-to-nox must force UTF-8 output, like Windows with a non-UTF-8 console.
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
+    makeconfig(
+        textwrap.dedent(
+            f"""
+            [tox]
+            envlist = {envs}
+
+            [testenv]
+            basepython = python{PYTHON_VERSION}
+            description = {{env_name}}
+            """
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    tasks.load_nox_module(NoxConfig(noxfile=str(tmp_path / "noxfile.py")))
+
+    assert {
+        name: func.func.__doc__ for name, func in registry.get().items()
+    } == session_names
 
 
 def test_descriptions_into_docstrings(makeconfig: Callable[[str], str]) -> None:
