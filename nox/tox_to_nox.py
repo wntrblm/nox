@@ -20,18 +20,22 @@ __lazy_modules__ = {
     "argparse",
     "configparser",
     "functools",
+    "keyword",
     "pathlib",
     "re",
     "shlex",
     "subprocess",
+    "unicodedata",
 }
 
 import argparse
 import functools
+import keyword
 import os
 import re
 import shlex
 import sys
+import unicodedata
 from configparser import ConfigParser
 from pathlib import Path
 from subprocess import check_output
@@ -69,8 +73,35 @@ def fixname(envname: str) -> str:
     Turn a tox environment name, like ``py3.12-lint`` or ``3.12``, into a
     valid Python identifier.
     """
-    name = re.sub(r"\W", "_", envname.replace("testenv:", ""))
-    return f"_{name}" if name[0].isdigit() else name
+    normalized = unicodedata.normalize("NFKC", envname.removeprefix("testenv:"))
+    name = "".join(char if f"_{char}".isidentifier() else "_" for char in normalized)
+    return f"_{name}" if not name.isidentifier() or keyword.iskeyword(name) else name
+
+
+def session_names(envnames: Iterable[str]) -> dict[str, str]:
+    """Assign unique function names without taking another environment's name."""
+    names = {envname: fixname(envname) for envname in envnames}
+    preferred_names = set(names.values())
+    used_names = {"nox", "__debug__"}
+    # Keep an environment's name when it is already a usable identifier.
+    ordered_envnames = sorted(
+        names,
+        key=lambda envname: (
+            envname.removeprefix("testenv:") != names[envname],
+            envname,
+        ),
+    )
+    for envname in ordered_envnames:
+        name = names[envname]
+        if name in used_names:
+            suffix = 2
+            while (candidate := f"{name}_{suffix}") in preferred_names or (
+                candidate in used_names
+            ):
+                suffix += 1
+            names[envname] = candidate
+        used_names.add(names[envname])
+    return names
 
 
 def write_output_to_file(output: str, filename: str) -> None:
@@ -159,6 +190,6 @@ def main() -> None:
             else:
                 config[name]["change_dir"] = rel_to_cwd
 
-    output = _TEMPLATE.render(config=config, wrapjoin=wrapjoin, fixname=fixname)
+    output = _TEMPLATE.render(config=config, session_names=session_names(config))
 
     write_output_to_file(output, args.output)
