@@ -31,6 +31,7 @@ from nox.manifest import (
     _normalized_session_match,
     _null_session_func,
 )
+from nox.sessions import SessionRunner
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -561,6 +562,29 @@ def test_notify_with_posargs() -> None:
     assert session.posargs == cfg.posargs
     assert manifest.notify("my_session", posargs=["--an-arg"])
     assert session.posargs == ["--an-arg"]
+
+
+def test_notify_parametrized_spelling() -> None:
+    cfg = create_mock_config()
+    manifest = Manifest({}, cfg)
+    func = Func(lambda _: None)
+    decoy = SessionRunner("tests", ["tests(django='2.0')"], func, cfg, manifest)
+    target = SessionRunner("tests", ["tests(django='1.9')"], func, cfg, manifest)
+    for session in (decoy, target):
+        manifest.add_session(session)
+
+    # Nothing selected yet.
+    manifest.filter_by_name(())
+
+    # ``-s 'tests(django="1.9")'`` runs the 1.9 session, and notify takes the
+    # same spelling ("the same name you would use with nox --session").
+    assert manifest.notify('tests(django="1.9")')
+    assert target in manifest
+    assert decoy not in manifest
+
+    # Already queued, whichever spelling names it.
+    assert not manifest.notify("tests(django = '1.9')")
+    assert len(manifest) == 1
 
 
 def test_notify_error() -> None:

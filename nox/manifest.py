@@ -84,13 +84,15 @@ class Manifest:
                 self.add_session(session)
 
     def __contains__(self, needle: str | SessionRunner) -> bool:
-        return (
-            needle in self._queue
-            or needle in self._consumed
-            or any(
-                session.name == needle or needle in session.signatures
-                for session in itertools.chain(self._queue, self._consumed)
-            )
+        if needle in self._queue or needle in self._consumed:
+            return True
+        if not isinstance(needle, str):
+            return False
+        # A session is also named the way ``-s`` accepts it, not only by an
+        # exact signature.
+        return any(
+            _normalized_session_match(needle, session)
+            for session in itertools.chain(self._queue, self._consumed)
         )
 
     def __iter__(self) -> Manifest:
@@ -472,7 +474,9 @@ class Manifest:
         # Locate the session in the list of all sessions, and place it at
         # the end of the queue.
         for s in self._all_sessions:
-            if s == session or s.name == session or session in s.signatures:  # noqa: PLR1714
+            if s == session or (
+                isinstance(session, str) and _normalized_session_match(session, s)
+            ):
                 if posargs is not None:
                     s.posargs = list(posargs)
                 self._queue.append(s)
