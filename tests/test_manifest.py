@@ -68,6 +68,9 @@ def test__normalize_arg() -> None:
         == "datetime.datetime(1990; 2, 18),"
     )
 
+    # ast.parse raises ValueError for null bytes on Python 3.10
+    assert _normalize_arg("x(\x00)") == "x(\x00)"
+
 
 def test__normalized_session_match() -> None:
     session_mock = mock.MagicMock()
@@ -585,6 +588,7 @@ def test_notify_parametrized_spelling() -> None:
     # Already queued, whichever spelling names it.
     assert not manifest.notify("tests(django = '1.9')")
     assert len(manifest) == 1
+    assert manifest['tests(django="1.9")'] is target
 
 
 def test_notify_error() -> None:

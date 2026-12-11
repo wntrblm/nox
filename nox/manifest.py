@@ -100,7 +100,7 @@ class Manifest:
 
     def __getitem__(self, key: str) -> SessionRunner:
         for session in itertools.chain(self._queue, self._consumed):
-            if session.name == key or key in session.signatures:
+            if _normalized_session_match(key, session):
                 return session
         raise KeyError(key)
 
@@ -544,7 +544,7 @@ def _normalize_arg(arg: str) -> str:
         return arg
     try:
         return prefix.strip() + str(ast.dump(ast.parse(f"_{paren}{params}")))
-    except (TypeError, SyntaxError):
+    except (TypeError, SyntaxError, ValueError):
         return arg
 
 
