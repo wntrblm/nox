@@ -14,12 +14,11 @@
 
 from __future__ import annotations
 
-__lazy_modules__ = {"ast", "itertools", "nox._resolver", "nox.sessions", "operator"}
+__lazy_modules__ = {"ast", "itertools", "nox._resolver", "nox.sessions"}
 
 import ast
 import functools
 import itertools
-import operator
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
@@ -134,20 +133,29 @@ class Manifest:
 
     @property
     def parametrized_sessions_by_name(self) -> dict[str, list[SessionRunner]]:
-        """Returns a mapping from names to all sessions that are parameterizations of
-        the ``@session`` with each name.
+        """Map session names and per-interpreter aliases to their parameterizations.
 
         The sessions in each returned list will occur in the same order as they occur in
         ``self._all_sessions``.
         """
-        parametrized_sessions = filter(operator.attrgetter("multi"), self._all_sessions)
-        key = operator.attrgetter("name")
-        # Note that ``sorted`` uses a stable sorting algorithm.
+        sessions_by_name: dict[str, list[SessionRunner]] = {}
+        for session in self._all_sessions:
+            if session.multi:
+                sessions_by_name.setdefault(session.name, []).append(session)
+            python = session.func.python
+            if isinstance(session.func, Call) and isinstance(python, str) and python:
+                alias = f"{session.name}-{python}"
+                sessions_by_name.setdefault(alias, []).append(session)
+        return sessions_by_name
+
+    def sessions_by_dependency(self) -> dict[str, list[SessionRunner]]:
+        """Find all runners that satisfy each dependency name or signature."""
         return {
-            name: list(sessions_parametrizing_name)
-            for name, sessions_parametrizing_name in itertools.groupby(
-                sorted(parametrized_sessions, key=key), key
-            )
+            **{
+                _normalize_arg(name): [session]
+                for name, session in self.all_sessions_by_signature.items()
+            },
+            **self.parametrized_sessions_by_name,
         }
 
     def add_session(self, session: SessionRunner) -> None:
@@ -246,50 +254,20 @@ class Manifest:
             KeyError: If any depended-on sessions are not found.
             ~nox._resolver.CycleError: If a dependency cycle is encountered.
         """
-        sessions_by_id = {
-            _normalize_arg(signature): session
-            for signature, session in self.all_sessions_by_signature.items()
-        }
-
-        # For each session that was parametrized from a list of Pythons, create a fake
-        # parent session that depends on it.
-        parent_sessions: set[SessionRunner] = set()
-        for (
-            parent_name,
-            parametrized_sessions,
-        ) in self.parametrized_sessions_by_name.items():
-            parent_func = _null_session_func.copy()
-            parent_func.requires = [
-                session.signatures[0]
-                for session in parametrized_sessions
-                if session.signatures
-            ]
-            parent_session = SessionRunner(
-                parent_name, [], parent_func, self._config, self, multi=False
-            )
-            parent_sessions.add(parent_session)
-            sessions_by_id[parent_name] = parent_session
+        sessions_by_id = self.sessions_by_dependency()
 
         # Construct the dependency graph. Note that this is done lazily with iterators
         # so that we won't raise if a session that doesn't actually need to run declares
         # missing/improper dependencies.
         dependency_graph = {
             session: session.get_direct_dependencies(sessions_by_id)
-            for session in sessions_by_id.values()
+            for session in self._all_sessions
         }
-
-        # Sessions without any signatures (e.g. the placeholder session created
-        # when a parametrized session has an empty list of parameters) are not
-        # in ``sessions_by_id``, so add any missing queued sessions to the graph.
-        for session in self._queue:
-            dependency_graph.setdefault(
-                session, session.get_direct_dependencies(sessions_by_id)
-            )
 
         # Resolve the dependency graph.
         root = cast("SessionRunner", object())  # sentinel
         try:
-            resolved_graph = list(
+            self._queue = list(
                 lazy_stable_topo_sort({**dependency_graph, root: self._queue}, root)
             )
         except CycleError as exc:
@@ -297,11 +275,6 @@ class Manifest:
                 "Sessions are in a dependency cycle: "
                 + " -> ".join(session.name for session in exc.args[1])
             ) from exc
-
-        # Remove fake parent sessions from the resolved graph.
-        self._queue = [
-            session for session in resolved_graph if session not in parent_sessions
-        ]
 
     def make_session(
         self, name: str, func: Func, *, multi: bool = False

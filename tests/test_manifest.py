@@ -478,9 +478,7 @@ def test_add_dependencies_with_empty_parametrize_and_multiple_pythons() -> None:
 
     # A session parametrized over multiple Pythons with an empty parameter list
     # expands to one placeholder (``multi=True``) session per interpreter, each
-    # with no signatures. ``add_dependencies`` builds a fake parent session for
-    # such parametrized names and must not assume every placeholder has a
-    # signature.
+    # with no signatures. Dependency resolution must still account for them.
     @nox.parametrize("param", ())
     def empty(session: nox.Session, param: object) -> None:
         pass
@@ -490,7 +488,6 @@ def test_add_dependencies_with_empty_parametrize_and_multiple_pythons() -> None:
 
     # Must not raise IndexError.
     manifest.add_dependencies()
-
     assert [session.name for session in manifest._queue] == ["empty", "empty"]
 
 
@@ -527,6 +524,42 @@ def test_add_dependencies_missing_keeps_spelling() -> None:
         list(lint.get_direct_dependencies())
     with pytest.raises(KeyError, match=r'Session not found: tests\(django="1.9"\)'):
         manifest.add_dependencies()
+
+
+@pytest.mark.parametrize(
+    ("requirement", "expected"),
+    [
+        (
+            "build-3.12",
+            ["build-3.12(backend='sqlite')", "build-3.12(backend='memory')"],
+        ),
+        ("build-3.12(backend='sqlite')", ["build-3.12(backend='sqlite')"]),
+    ],
+)
+def test_add_dependencies_by_python_instance(
+    requirement: str, expected: list[str]
+) -> None:
+    @nox.parametrize("backend", ["sqlite", "memory"])
+    def build(session: nox.Session, backend: str) -> None:
+        pass
+
+    def ship(session: nox.Session) -> None:
+        pass
+
+    manifest = Manifest(
+        {
+            "build": Func(build, python=["3.12", "3.11"]),
+            "ship": Func(ship, requires=[requirement]),
+        },
+        create_mock_config(),
+    )
+    manifest.filter_by_name(["ship"])
+    manifest.add_dependencies()
+
+    assert [
+        runner.friendly_name for runner in manifest["ship"].get_direct_dependencies()
+    ] == expected
+    assert [runner.friendly_name for runner in manifest] == [*expected, "ship"]
 
 
 def test_notify() -> None:
