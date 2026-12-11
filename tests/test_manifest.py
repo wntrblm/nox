@@ -591,6 +591,48 @@ def test_notify_parametrized_spelling() -> None:
     assert manifest['tests(django="1.9")'] is target
 
 
+def _parametrized_manifest() -> tuple[Manifest, SessionRunner, SessionRunner]:
+    cfg = create_mock_config()
+    manifest = Manifest({}, cfg)
+    func = Func(lambda _: None)
+    first = SessionRunner("tests", ["tests(django='1.9')"], func, cfg, manifest)
+    second = SessionRunner("tests", ["tests(django='2.0')"], func, cfg, manifest)
+    for session in (first, second):
+        manifest.add_session(session)
+    manifest.filter_by_name(())
+    return manifest, first, second
+
+
+def test_notify_bare_name_queues_all_parametrizations() -> None:
+    manifest, first, second = _parametrized_manifest()
+
+    # Same as ``-s tests``: every parametrization.
+    assert manifest.notify("tests", posargs=["--x"])
+    assert list(manifest._queue) == [first, second]
+    assert first.posargs == second.posargs == ["--x"]
+
+    assert not manifest.notify("tests")
+    assert len(manifest) == 2
+
+
+def test_notify_bare_name_adds_missing_parametrizations() -> None:
+    manifest, first, second = _parametrized_manifest()
+
+    assert manifest.notify("tests(django='1.9')")
+    assert next(manifest) is first
+
+    # ``first`` ran already, so only ``second`` is added.
+    assert manifest.notify("tests")
+    assert list(manifest._queue) == [second]
+
+
+def test_notify_exact_signature_queues_one() -> None:
+    manifest, first, _ = _parametrized_manifest()
+
+    assert manifest.notify("tests(django='1.9')")
+    assert list(manifest._queue) == [first]
+
+
 def test_notify_error() -> None:
     manifest = Manifest({}, create_mock_config())
     with pytest.raises(ValueError, match="Session does_not_exist not found"):
