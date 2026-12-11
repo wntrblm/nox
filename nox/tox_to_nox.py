@@ -82,7 +82,7 @@ def session_names(envnames: Iterable[str]) -> dict[str, str]:
     """Assign unique function names without taking another environment's name."""
     names = {envname: fixname(envname) for envname in envnames}
     preferred_names = set(names.values())
-    used_names = {"nox", "__debug__"}
+    used_names = {"nox"}
     # Keep an environment's name when it is already a usable identifier.
     ordered_envnames = sorted(
         names,
@@ -93,7 +93,8 @@ def session_names(envnames: Iterable[str]) -> dict[str, str]:
     )
     for envname in ordered_envnames:
         name = names[envname]
-        if name in used_names:
+        # Dunder names would replace module globals like ``__name__``.
+        if name in used_names or (name.startswith("__") and name.endswith("__")):
             suffix = 2
             while (candidate := f"{name}_{suffix}") in preferred_names or (
                 candidate in used_names
@@ -119,7 +120,12 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    output = check_output(["tox", "config"], text=True, encoding="utf-8")  # noqa: S607
+    output = check_output(
+        ["tox", "config"],  # noqa: S607
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
     original_config = ConfigParser()
     original_config.read_string(output)
     config: dict[str, dict[str, Any]] = {}

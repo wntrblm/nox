@@ -484,6 +484,7 @@ def test_dotted_envname(makeconfig: Callable[[str], str]) -> None:
     [
         ("import", {"_import": "import"}),
         ("__debug__", {"__debug___2": "__debug__"}),
+        ("__name__, __file__", {"__file___2": "__file__", "__name___2": "__name__"}),
         ("nox, tests", {"nox_2": "nox", "tests": "tests"}),
         (
             "test-docs, test_docs, test_docs_2",
@@ -507,7 +508,8 @@ def test_envnames_generate_loadable_sessions(
     envs: str,
     session_names: dict[str, str],
 ) -> None:
-    monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
+    # tox-to-nox must force UTF-8 output, like Windows with a non-UTF-8 console.
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
     makeconfig(
         textwrap.dedent(
             f"""
