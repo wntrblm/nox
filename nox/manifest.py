@@ -14,7 +14,13 @@
 
 from __future__ import annotations
 
-__lazy_modules__ = {"ast", "itertools", "nox._resolver", "nox.sessions"}
+__lazy_modules__ = {
+    "ast",
+    "itertools",
+    "nox._decorators",
+    "nox._resolver",
+    "nox.sessions",
+}
 
 import ast
 import functools
@@ -133,7 +139,8 @@ class Manifest:
 
     @property
     def parametrized_sessions_by_name(self) -> dict[str, list[SessionRunner]]:
-        """Map session names and per-interpreter aliases to their parameterizations.
+        """Returns a mapping from names to all sessions that are parameterizations of
+        the ``@session`` with each name.
 
         The sessions in each returned list will occur in the same order as they occur in
         ``self._all_sessions``.
@@ -142,21 +149,20 @@ class Manifest:
         for session in self._all_sessions:
             if session.multi:
                 sessions_by_name.setdefault(session.name, []).append(session)
-            python = session.func.python
-            if isinstance(session.func, Call) and isinstance(python, str) and python:
-                alias = f"{session.name}-{python}"
-                sessions_by_name.setdefault(alias, []).append(session)
         return sessions_by_name
 
     def sessions_by_dependency(self) -> dict[str, list[SessionRunner]]:
-        """Find all runners that satisfy each dependency name or signature."""
-        return {
-            **{
-                _normalize_arg(name): [session]
-                for name, session in self.all_sessions_by_signature.items()
-            },
-            **self.parametrized_sessions_by_name,
-        }
+        """Find all runners that satisfy each dependency name or signature.
+
+        A signature such as ``tests-3.10`` that several parameterizations share
+        maps to all of them, the same as ``nox -s``.
+        """
+        sessions_by_dependency: dict[str, list[SessionRunner]] = {}
+        for session in self._all_sessions:
+            for signature in session.signatures:
+                key = _normalize_arg(signature)
+                sessions_by_dependency.setdefault(key, []).append(session)
+        return {**sessions_by_dependency, **self.parametrized_sessions_by_name}
 
     def add_session(self, session: SessionRunner) -> None:
         """Add the given session to the manifest.
@@ -524,6 +530,3 @@ def _normalize_arg(arg: str) -> str:
         return prefix.strip() + str(ast.dump(ast.parse(f"_{paren}{params}")))
     except (TypeError, SyntaxError, ValueError):
         return arg
-
-
-_null_session_func = Func(_null_session_func_, python=False)
