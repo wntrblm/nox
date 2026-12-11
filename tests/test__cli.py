@@ -297,7 +297,6 @@ def test_url_dependency_without_revision_matches_any_revision() -> None:
     "dep_url",
     [
         "git+https://user:token@github.com/a/package@v1.2.3",
-        "git+https://github.com/a/package.git@v1.2.3",
         "git+https://github.com/a/package/@v1.2.3",
         "git+https://GitHub.com/a/package@v1.2.3",
         "git+https://github.com/a/package@" + "a" * 40,
@@ -306,7 +305,7 @@ def test_url_dependency_without_revision_matches_any_revision() -> None:
 def test_url_dependency_normalized(dep_url: str) -> None:
     dist = FakeDistribution(
         origin=SimpleNamespace(
-            url="https://github.com/a/package.git",
+            url="https://github.com/a/package",
             vcs_info=SimpleNamespace(requested_revision="v1.2.3", commit_id="a" * 40),
         )
     )
@@ -318,6 +317,7 @@ def test_url_dependency_normalized(dep_url: str) -> None:
     [
         "git+https://github.com/a/package@v1.2.4",
         "git+https://github.com/a/other@v1.2.3",
+        "git+https://github.com/a/package.git@v1.2.3",
         "git+https://github.com:8443/a/package@v1.2.3",
         "git+https://gitlab.com/a/package@v1.2.3",
     ],
@@ -338,7 +338,7 @@ def test_url_dependency_archive_with_at() -> None:
     assert nox._cli.check_url_dependency(url, dist)  # type: ignore[arg-type]
 
 
-def test_url_dependency_git_suffix_only_on_known_hosts() -> None:
+def test_url_dependency_git_suffix_is_distinct() -> None:
     dist = FakeDistribution(
         origin=SimpleNamespace(
             url="file:///srv/pkg",

@@ -251,10 +251,7 @@ def check_url_dependency(dep_url: str, dist: importlib.metadata.Distribution) ->
     dep_path, has_revision, dep_revision = dep_purl.path.rpartition("@")
     if vcs_info is None or not has_revision:
         dep_path, has_revision = dep_purl.path, ""
-    host = origin_purl.hostname
-    if _normalize_url_path(dep_path, host) != _normalize_url_path(
-        origin_purl.path, host
-    ):
+    if dep_path.rstrip("/") != origin_purl.path.rstrip("/"):
         return False
 
     # A dependency without a revision accepts any installed revision.
@@ -264,17 +261,6 @@ def check_url_dependency(dep_url: str, dist: importlib.metadata.Distribution) ->
         getattr(vcs_info, "requested_revision", None),
         getattr(vcs_info, "commit_id", None),
     }
-
-
-# Hosts that serve a repository at both <path> and <path>.git.
-_GIT_SUFFIX_HOSTS = frozenset({"github.com", "gitlab.com", "bitbucket.org"})
-
-
-def _normalize_url_path(path: str, host: str | None) -> str:
-    path = path.rstrip("/")
-    if host in _GIT_SUFFIX_HOSTS:
-        path = path.removesuffix(".git")
-    return path
 
 
 def get_main_filename() -> str | None:
