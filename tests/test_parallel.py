@@ -49,11 +49,14 @@ class FakeSession:
         *,
         allow_parallel: bool | None = True,
     ) -> None:
+        self.name = name
         self.friendly_name = name
         self.signatures = [name]
         self.envdir = f".nox/{name}"
         self.func = types.SimpleNamespace(allow_parallel=allow_parallel)
         self._deps = list(deps)
+        self.manifest = mock.Mock()
+        self.manifest._worker_matches.return_value = [self]
 
     def get_direct_dependencies(self) -> list[FakeSession]:
         return self._deps
@@ -405,6 +408,321 @@ def exclusive(session):
     assert output.count(f"parallel={expected}") == 3
 
 
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_required_wheel_path(tmp_path: Path, jobs: int) -> None:
+    _write_noxfile(
+        tmp_path,
+        """import os
+import sys
+from pathlib import Path
+
+import nox
+
+@nox.session(venv_backend="none")
+def build(session):
+    wheel = Path("dist") / f"example-{session.posargs[0]}-py3-none-any.whl"
+    wheel.parent.mkdir(exist_ok=True)
+    wheel.write_text(session.posargs[0], encoding="utf-8")
+    session.set_output("superseded")
+    session.set_output(str(wheel))
+
+@nox.session(venv_backend="none", requires=["build"])
+def test_wheel(session):
+    value = session.required["build"]
+    wheel = Path(value)
+    assert wheel.name == f"example-{session.posargs[0]}-py3-none-any.whl"
+    assert wheel.read_text(encoding="utf-8") == session.posargs[0]
+    assert all(value not in arg for arg in sys.argv)
+    assert all(value not in entry for entry in os.environ.values())
+""",
+    )
+    for version in ("1", "2"):
+        completed = _run_nox_cli(tmp_path, jobs, "-s", "test_wheel", "--", version)
+        output = completed.stdout + completed.stderr
+        assert completed.returncode == 0, output
+
+        report = (tmp_path / "report.json").read_text(encoding="utf-8")
+        wheel_name = f"example-{version}-py3-none-any.whl"
+        assert wheel_name not in report + output
+        assert "superseded" not in report + output
+        data = json.loads(report)
+        assert set(data) == {"result", "sessions"}
+        assert [entry["name"] for entry in data["sessions"]] == ["build", "test_wheel"]
+        for entry in data["sessions"]:
+            assert set(entry) == {
+                "args",
+                "name",
+                "result",
+                "result_code",
+                "reason",
+                "signatures",
+                "duration",
+            }
+
+
+def _write_noxfile(tmp_path: Path, source: str) -> None:
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(source, encoding="utf-8")
+
+
+def _run_nox_cli(
+    tmp_path: Path, jobs: int, *args: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "nox",
+            "-j",
+            str(jobs),
+            "--allow-parallel",
+            "--nocolor",
+            "--report",
+            "report.json",
+            *args,
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+        timeout=30,
+    )
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_required_only_contains_unambiguous_direct_exports(
+    tmp_path: Path, jobs: int
+) -> None:
+    _write_noxfile(
+        tmp_path,
+        """import nox
+
+nox.options.default_venv_backend = "none"
+
+@nox.session
+def ancestor(session):
+    session.set_output("transitive")
+
+@nox.session(requires=["ancestor"])
+@nox.parametrize("flavor", [nox.param("one", id="one")])
+def singleton(session, flavor):
+    assert session.required == {"ancestor": "transitive"}
+    session.set_output(flavor)
+
+@nox.session(python="3.12")
+@nox.parametrize("flavor", [nox.param("a", id="a"), nox.param("b", id="b")])
+def matrix(session, flavor):
+    if flavor == "b":
+        session.set_output("qualified")
+
+@nox.session
+def unrelated(session):
+    session.set_output("unrelated")
+
+@nox.session
+def empty(session):
+    session.set_output("")
+
+@nox.session
+def no_export(session):
+    return object()
+
+@nox.session(
+    python="3.12",
+    requires=["singleton", "matrix", "matrix-{python}", "matrix-{python}(b)",
+              "empty", "no_export"],
+)
+def consume(session):
+    assert session.required == {"singleton": "one", "matrix-3.12(b)": "qualified",
+                                "empty": ""}, session.required
+    try:
+        session.required["extra"] = "value"
+    except TypeError:
+        pass
+    else:
+        session.error("prerequisite outputs must be read-only")
+""",
+    )
+    completed = _run_nox_cli(tmp_path, jobs, "-s", "unrelated", "consume")
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+@pytest.mark.parametrize("producer_status", ["skipped", "failed", "aborted"])
+def test_required_discards_unsuccessful_exports(
+    tmp_path: Path, jobs: int, producer_status: str
+) -> None:
+    _write_noxfile(
+        tmp_path,
+        """import nox
+
+@nox.session(venv_backend="none")
+def build(session):
+    session.set_output("discarded-output")
+    if session.posargs[0] == "skipped":
+        session.skip("skipped build")
+    if session.posargs[0] == "aborted":
+        session.error("aborted build")
+    raise nox.command.CommandFailed()
+
+@nox.session(venv_backend="none", requires=["build"])
+def consume(session):
+    assert session.required == {}
+""",
+    )
+    completed = _run_nox_cli(tmp_path, jobs, "-s", "consume", "--", producer_status)
+    output = completed.stdout + completed.stderr
+    skipped = producer_status == "skipped"
+    assert completed.returncode == (0 if skipped else 1), output
+    report = (tmp_path / "report.json").read_text(encoding="utf-8")
+    assert "discarded-output" not in report + output
+    results = {
+        entry["name"]: entry["result"] for entry in json.loads(report)["sessions"]
+    }
+    assert results == {
+        "build": producer_status,
+        "consume": "success" if skipped else "aborted",
+    }
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_required_is_empty_with_no_dependencies(tmp_path: Path, jobs: int) -> None:
+    _write_noxfile(
+        tmp_path,
+        """import nox
+
+@nox.session(venv_backend="none")
+def build(session):
+    session.set_output("explicitly selected")
+
+@nox.session(venv_backend="none", requires=["build"])
+def consume(session):
+    assert session.required == {}
+""",
+    )
+    completed = _run_nox_cli(
+        tmp_path, jobs, "--no-dependencies", "-s", "build", "consume"
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_required_from_worker_with_colliding_selector(
+    tmp_path: Path, jobs: int
+) -> None:
+    _write_noxfile(
+        tmp_path,
+        """import nox
+
+@nox.session(name="build-3.12", venv_backend="none")
+def shadow(session):
+    session.error("this session was not selected")
+
+@nox.session(python="3.12", venv_backend="none")
+def build(session):
+    session.set_output("from build")
+
+@nox.session(venv_backend="none", requires=["build"])
+def consume(session):
+    assert session.required == {"build": "from build"}
+""",
+    )
+    completed = _run_nox_cli(tmp_path, jobs, "-s", "consume")
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_parallel_worker_requires_the_scheduled_session(tmp_path: Path) -> None:
+    _write_noxfile(
+        tmp_path,
+        """import sys
+
+import nox
+
+if "--parallel-worker" not in sys.argv:
+    @nox.session(venv_backend="none")
+    def build(session):
+        session.set_output("from build")
+else:
+    @nox.session(name="build-3.12", venv_backend="none")
+    def shadow(session):
+        session.error("this session was not selected")
+
+@nox.session(venv_backend="none", requires=["build"])
+def consume(session):
+    session.error("this session should be aborted")
+""",
+    )
+    completed = _run_nox_cli(tmp_path, 2, "-s", "consume")
+    output = completed.stdout + completed.stderr
+    assert completed.returncode == 1, output
+    assert "Worker session not found: build" in output
+    assert "this session was not selected" not in output
+    assert "this session should be aborted" not in output
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        None,
+        "{",
+        "[]",
+        "{}",
+        {"name": 1},
+        {"signatures": "build"},
+        {"signatures": [1]},
+        {"index": "0"},
+        {"index": False},
+        {"index": -1},
+        {"required": []},
+        {"required": {"prerequisite": 1}},
+    ],
+)
+def test_parallel_worker_rejects_invalid_data(
+    tmp_path: Path, data: str | dict[str, object] | None
+) -> None:
+    _write_noxfile(
+        tmp_path,
+        """import nox
+
+@nox.session(venv_backend="none")
+def build(session):
+    session.error("invalid request ran a session")
+""",
+    )
+    data_path = tmp_path / "data.json"
+    if isinstance(data, dict):
+        data = json.dumps(
+            {
+                "name": "build",
+                "signatures": ["build"],
+                "index": 0,
+                "required": {},
+                **data,
+            }
+        )
+    if data is not None:
+        data_path.write_text(data, encoding="utf-8")
+    completed = _run_nox_cli(
+        tmp_path,
+        1,
+        "--parallel-worker",
+        "--parallel-worker-data",
+        str(data_path),
+        "--no-dependencies",
+    )
+    output = completed.stdout + completed.stderr
+    assert completed.returncode == 3, output
+    assert "invalid request ran a session" not in output
+    assert "Traceback" not in output
+    assert not (tmp_path / "report.json").exists()
+
+
+def test_set_output_rejects_non_string() -> None:
+    session = Session(_fake_runner(FakeSession("producer")))
+    with pytest.raises(TypeError, match="must be a string"):
+        session.set_output(42)  # type: ignore[arg-type]
+
+
 def test_child_argv_full() -> None:
     config = _options.options.namespace(
         noxfile="nf.py",
@@ -653,6 +971,38 @@ def test_read_report_missing_falls_back_to_returncode(
     assert result.status is expected
 
 
+@pytest.mark.parametrize("contents", ["{", "[]", '{"sessions": [{"result": 1}]}'])
+def test_read_report_malformed_falls_back_to_returncode(
+    tmp_path: Path, contents: str
+) -> None:
+    report = tmp_path / "report.json"
+    report.write_text(contents, encoding="utf-8")
+    result = _parallel._read_report(str(report), _fake_runner(FakeSession("x")), 0)
+    assert result.status is Status.SUCCESS
+    assert result.output is None
+
+
+@pytest.mark.parametrize(
+    ("status", "output", "returncode", "expected"),
+    [
+        ("success", "", 0, ""),
+        ("success", {"invalid": "output"}, 0, None),
+        ("success", "unusable", 1, None),
+        ("skipped", "unusable", 0, None),
+    ],
+)
+def test_read_report_uses_only_successful_string_outputs(
+    tmp_path: Path, status: str, output: object, returncode: int, expected: str | None
+) -> None:
+    report = tmp_path / "report.json"
+    data = {"sessions": [{"result": status, "output": output}]}
+    report.write_text(json.dumps(data), encoding="utf-8")
+    result = _parallel._read_report(
+        str(report), _fake_runner(FakeSession("x")), returncode
+    )
+    assert result.output == expected
+
+
 def test_reporter_render() -> None:
     reporter = _parallel._Reporter(color=False, tty=False, total=2)
     reporter._active = {"a": 100.0, "b": 100.0}
@@ -870,7 +1220,7 @@ def test_run_session_spawns_subprocess(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def fake_child_argv(
-        _global_config: object, _session: object, report_path: str
+        _global_config: object, _session: object, report_path: str, **_kwargs: object
     ) -> list[str]:
         report = _report_data(duration=0.5)
         code = (
@@ -900,13 +1250,38 @@ def test_run_session_spawns_subprocess(
     assert "child output" in output2
 
 
+@pytest.mark.parametrize(
+    "request_action", ["unlink()", "write_text('{', encoding='utf-8')"]
+)
+def test_run_session_uses_report_when_request_is_lost_or_corrupt(
+    monkeypatch: pytest.MonkeyPatch, request_action: str
+) -> None:
+    def fake_child_argv(
+        _global_config: object, _session: object, report_path: str, *, data_path: str
+    ) -> list[str]:
+        report = {"sessions": [{"result": "success", "output": "dist/example.whl"}]}
+        code = (
+            "from pathlib import Path;"
+            f"Path({report_path!r}).write_text({json.dumps(report)!r}, encoding='utf-8');"
+            f"Path({data_path!r}).{request_action}"
+        )
+        return [sys.executable, "-c", code]
+
+    monkeypatch.setattr(_parallel, "_child_argv", fake_child_argv)
+    result, _ = _parallel._run_session(
+        _fake_runner(FakeSession("x")), _config(), _parallel._Children()
+    )
+    assert result.status is Status.SUCCESS
+    assert result.output == "dist/example.whl"
+
+
 def test_run_session_preserves_carriage_returns(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Progress-bar style \r redraws must reach the buffered block untranslated
     # so the terminal renders them as overwrites, not as separate lines.
     def fake_child_argv(
-        _global_config: object, _session: object, _report_path: str
+        _global_config: object, _session: object, _report_path: str, **_kwargs: object
     ) -> list[str]:
         code = (
             "import sys;"
@@ -1060,6 +1435,7 @@ def test_worker_skips_preview_callback_without_tty(
         _global_config: object,
         _children: object,
         on_line: object = None,
+        **_kwargs: object,
     ) -> tuple[Result, str]:
         captured["on_line"] = on_line
         return Result(session, Status.SUCCESS, duration=0.0), ""

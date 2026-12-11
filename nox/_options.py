@@ -634,6 +634,12 @@ class NoxConfig(NoxfileOptions):
             help=argparse.SUPPRESS,
         ),
     )
+    parallel_worker_data: str | None = attrs.field(
+        default=None,
+        metadata=opt(
+            "--parallel-worker-data", group="execution", help=argparse.SUPPRESS
+        ),
+    )
     # Wall-clock duration of a parallel run, recorded by the parallel runner
     # so the summary reports elapsed time, not the sum of session durations.
     parallel_wall_time: float | None = attrs.field(

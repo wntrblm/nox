@@ -347,7 +347,11 @@ def _session_selector(session: SessionRunner) -> str:
 
 
 def _child_argv(
-    global_config: NoxConfig, session: SessionRunner, report_path: str
+    global_config: NoxConfig,
+    session: SessionRunner,
+    report_path: str,
+    *,
+    data_path: str | None = None,
 ) -> list[str]:
     """Build the ``nox`` command line that runs a single session in a child.
 
@@ -366,6 +370,7 @@ def _child_argv(
         "tags": None,
         "parallel": 1,
         "parallel_worker": True,
+        "parallel_worker_data": data_path,
         "no_dependencies": True,
         "report": report_path,
     }
@@ -380,7 +385,7 @@ def _read_report(path: str, session: SessionRunner, returncode: int) -> Result:
         with open(path, encoding="utf-8") as report_file:
             entry = json.load(report_file)["sessions"][0]
         result = Result.from_dict(session, entry)
-    except (OSError, ValueError, KeyError, IndexError):
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
         # The child died before writing a usable report; trust its exit code.
         status = Status.SUCCESS if returncode == 0 else Status.FAILED
         return Result(session, status)
@@ -389,7 +394,37 @@ def _read_report(path: str, session: SessionRunner, returncode: int) -> Result:
     # child whose first session happened to pass.
     if returncode != 0 and result:
         return Result(session, Status.FAILED, duration=result.duration)
+    if result.status is Status.SUCCESS and isinstance(
+        output := entry.get("output"), str
+    ):
+        result.output = output
     return result
+
+
+def _filter_worker_manifest(manifest: Manifest, data_path: str) -> None:
+    """Select the exact runner and give it its prerequisite outputs."""
+    with open(data_path, encoding="utf-8") as data_file:
+        data = json.load(data_file)
+    match data:
+        case {
+            "name": str() as name,
+            "signatures": list() as signatures,
+            "index": int() as index,
+            "required": dict() as required,
+        } if (
+            not isinstance(index, bool)
+            and index >= 0
+            and all(isinstance(signature, str) for signature in signatures)
+            and all(
+                isinstance(key, str) and isinstance(value, str)
+                for key, value in required.items()
+            )
+        ):
+            session = manifest._select_worker_session(name, signatures, index)
+            session._worker_required = required
+        case _:
+            msg = "Invalid parallel worker data."
+            raise ValueError(msg)
 
 
 class _Children:
@@ -441,6 +476,8 @@ def _run_session(
     global_config: NoxConfig,
     children: _Children,
     on_line: Callable[[str], None] | None = None,
+    *,
+    required: dict[str, str] | None = None,
 ) -> tuple[Result, str]:
     """Run a single session in a subprocess; return its result and output.
 
@@ -449,9 +486,21 @@ def _run_session(
     """
     with tempfile.TemporaryDirectory() as tmp:
         report_path = os.path.join(tmp, "report.json")
+        data_path = os.path.join(tmp, "data.json")
+        matches = session.manifest._worker_matches(session.name, session.signatures)
+        with open(data_path, "w", encoding="utf-8") as data_file:
+            json.dump(
+                {
+                    "name": session.name,
+                    "signatures": session.signatures,
+                    "index": matches.index(session),
+                    "required": {} if required is None else required,
+                },
+                data_file,
+            )
         lines: list[str] = []
         with children.spawn(
-            _child_argv(global_config, session, report_path),
+            _child_argv(global_config, session, report_path, data_path=data_path),
             global_config.invoked_from,
         ) as proc:
             assert proc.stdout is not None
@@ -533,7 +582,7 @@ def run_manifest_parallel(
         total=len(queue),
     )
 
-    def worker(node: _Node) -> Result:
+    def worker(node: _Node, required: dict[str, str]) -> Result:
         name = node.session.friendly_name
         reporter.started(name)
         result, output = _run_session(
@@ -545,6 +594,7 @@ def run_manifest_parallel(
             on_line=(lambda line: reporter.update(name, line))
             if reporter.tty
             else None,
+            required=required,
         )
         reporter.finished(name, result, output)
         return result
@@ -592,7 +642,13 @@ def run_manifest_parallel(
                     progressed = True
                     busy_envdirs.add(node.envdir)
                     exclusive_running = not node.allow_parallel
-                    futures[executor.submit(worker, node)] = node
+                    required = (
+                        node.session.get_required_outputs(results)
+                        if not global_config.no_dependencies
+                        and any(results[dep].output is not None for dep in node.deps)
+                        else {}
+                    )
+                    futures[executor.submit(worker, node, required)] = node
 
     start = time.monotonic()
     with reporter, ThreadPoolExecutor(max_workers=jobs) as executor:

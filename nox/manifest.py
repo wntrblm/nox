@@ -130,6 +130,37 @@ class Manifest:
             for signature in session.signatures
         }
 
+    def _ambiguous_signatures(self) -> set[str]:
+        seen: set[str] = set()
+        ambiguous: set[str] = set()
+        for session in self._all_sessions:
+            signatures = set(session.signatures)
+            ambiguous.update(seen & signatures)
+            seen.update(signatures)
+        return ambiguous
+
+    def _worker_matches(
+        self, name: str, signatures: Sequence[str]
+    ) -> list[SessionRunner]:
+        return [
+            session
+            for session in self._all_sessions
+            if session.name == name and list(session.signatures) == list(signatures)
+        ]
+
+    def _select_worker_session(
+        self, name: str, signatures: Sequence[str], index: int
+    ) -> SessionRunner:
+        # CLI aliases can match several runners, including runners with a
+        # different name. Select the parent process's concrete runner.
+        try:
+            session = self._worker_matches(name, signatures)[index]
+        except IndexError as exc:
+            msg = f"Worker session not found: {name}"
+            raise KeyError(msg) from exc
+        self._queue = [session]
+        return session
+
     @property
     def parametrized_sessions_by_name(self) -> dict[str, list[SessionRunner]]:
         """Returns a mapping from names to all sessions that are parameterizations of
