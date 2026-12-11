@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import logging
 import operator
 import os
@@ -1207,6 +1208,16 @@ class TestSession:
         session, _ = self.make_session_and_runner()
         expected = {name: getattr(session, name) for name in session.__slots__}
         assert session.__dict__ == expected
+
+    def test_deepcopy_with_required_outputs(self) -> None:
+        _, runner = self.make_session_and_runner()
+        session = nox.sessions.Session(runner, required={"build": "dist/example.whl"})
+
+        cloned = copy.deepcopy(session)
+
+        assert cloned is not session
+        assert cloned.name == session.name
+        assert cloned.required == {"build": "dist/example.whl"}
 
     def test_first_arg_list(self) -> None:
         session, _ = self.make_session_and_runner()

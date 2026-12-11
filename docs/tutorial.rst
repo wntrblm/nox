@@ -425,6 +425,43 @@ sessions are supported. You can also get the current Python version with
         session.install("coverage")
         session.run("coverage")
 
+Passing values from required sessions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use ``session.set_output(value)`` to share one string, for example the path to
+a wheel, with sessions that require it. Calling it again replaces the value.
+The value can be an empty string.
+
+.. code-block:: python
+
+    from pathlib import Path
+    from tempfile import mkdtemp
+
+    import nox
+
+    @nox.session(allow_parallel=True)
+    def build(session):
+        session.install("build")
+        output_dir = Path(mkdtemp(dir=session.create_tmp()))
+        session.run("python", "-m", "build", "--wheel", "--outdir", str(output_dir))
+        (wheel,) = output_dir.glob("*.whl")
+        session.set_output(str(wheel))
+
+    @nox.session(requires=["build"], allow_parallel=True)
+    def tests(session):
+        session.install(session.required["build"], "pytest")
+        session.run("pytest")
+
+``session.required`` is a read-only mapping in both serial and parallel runs.
+It uses the selectors as written in ``requires`` after substitution of
+``{python}``. A key is present when its selector identifies a single direct
+prerequisite that ran successfully and set an output in this invocation. Use a
+fully qualified selector to read the output of a specific matrix entry.
+``--no-dependencies`` gives sessions an empty mapping, even when prerequisites
+are selected explicitly in the same run.
+
+Keep files referenced by output paths available until their consumers finish.
+
 Testing against different and multiple Pythons
 ----------------------------------------------
 

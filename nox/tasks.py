@@ -211,7 +211,19 @@ def filter_manifest(manifest: Manifest, global_config: NoxConfig) -> Manifest | 
     # This can raise KeyError if a specified session does not exist;
     # log this if it happens. The sessions does not come from the Noxfile
     # if keywords is not empty or tags are supplied.
-    if global_config.tags is None and not global_config.keywords:
+    if global_config.parallel_worker and global_config.parallel_worker_data:
+        from nox._parallel import _filter_worker_manifest  # noqa: PLC0415
+
+        try:
+            _filter_worker_manifest(manifest, global_config.parallel_worker_data)
+        except KeyError as exc:
+            logger.error("Error while collecting the parallel worker session.")
+            logger.error(exc.args[0])
+            return 3
+        except (OSError, ValueError):
+            logger.error("Invalid or unreadable parallel worker data.")
+            return 3
+    elif global_config.tags is None and not global_config.keywords:
         if global_config.sessions is None:
             manifest.filter_by_default()
         else:
@@ -520,10 +532,24 @@ def create_report(
     # Write the JSON report.
     try:
         with open(global_config.report, "w", encoding="utf-8") as report_file:
+            worker_report = (
+                global_config.parallel_worker
+                and global_config.parallel_worker_data is not None
+            )
+            entries = []
+            for result in results:
+                entry = result.serialize()
+                if (
+                    worker_report
+                    and result.status is Status.SUCCESS
+                    and result.output is not None
+                ):
+                    entry["output"] = result.output
+                entries.append(entry)
             json.dump(
                 {
                     "result": int(all(results)),
-                    "sessions": [result.serialize() for result in results],
+                    "sessions": entries,
                 },
                 report_file,
                 indent=2,

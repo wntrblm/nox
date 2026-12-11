@@ -25,6 +25,7 @@ __lazy_modules__ = {
     "pathlib",
     "re",
     "shutil",
+    "types",
     "unicodedata",
 }
 
@@ -43,6 +44,7 @@ import sys
 import time
 import typing
 import unicodedata
+from types import MappingProxyType
 
 import humanize
 
@@ -172,20 +174,24 @@ class Session:
     your Nox session.
     """
 
-    __slots__ = ("_runner",)
+    __slots__ = ("_output", "_required", "_runner")
 
-    def __init__(self, runner: SessionRunner) -> None:
+    def __init__(
+        self, runner: SessionRunner, *, required: dict[str, str] | None = None
+    ) -> None:
         self._runner = runner
+        self._required = {} if required is None else required
+        self._output: str | None = None
 
     @property
-    def __dict__(self) -> dict[str, SessionRunner]:  # type: ignore[override]
+    def __dict__(self) -> dict[str, Any]:  # type: ignore[override]
         """Attribute dictionary for object inspection.
 
         This is needed because ``__slots__`` turns off ``__dict__`` by
         default. Unlike a typical object, modifying the result of this
         dictionary won't allow modification of the instance.
         """
-        return {"_runner": self._runner}
+        return {name: getattr(self, name) for name in self.__slots__}
 
     @property
     def name(self) -> str:
@@ -280,6 +286,22 @@ class Session:
         because of dependencies or ``allow_parallel=False``.
         """
         return self._runner.global_config.parallel_worker
+
+    @property
+    def required(self) -> Mapping[str, str]:
+        """Outputs from successful direct prerequisites in this run.
+
+        The read-only mapping uses declared ``requires`` selectors that each
+        resolve to a single session.
+        """
+        return MappingProxyType(self._required)
+
+    def set_output(self, value: str) -> None:
+        """Set or replace the string shared with this session's dependents on success."""
+        if not isinstance(value, str):
+            msg = "Session output must be a string"  # type: ignore[unreachable]
+            raise TypeError(msg)
+        self._output = value
 
     def install_and_run_script(
         self,
@@ -1152,6 +1174,7 @@ class SessionRunner:
         self.env_runner = EnvRunner(self.friendly_name, func, global_config)
         self.posargs: list[str] = list(global_config.posargs)
         self.result: Result | None = None
+        self._worker_required: dict[str, str] | None = None
         self.multi = multi
 
         if getattr(func, "parametrize", None):
@@ -1229,22 +1252,54 @@ class SessionRunner:
         Raises:
             KeyError: If a dependency's session could not be found.
         """
-        try:
-            if sessions_by_id is None:
-                sessions_by_signature = self.manifest.all_sessions_by_signature
-                parametrized_sessions_by_name = (
-                    self.manifest.parametrized_sessions_by_name
-                )
-                for requirement in self.func.requires:
-                    if requirement in sessions_by_signature:
-                        yield sessions_by_signature[requirement]
-                    else:
-                        yield from parametrized_sessions_by_name[requirement]
-            else:
+        if sessions_by_id is None:
+            for _, dependencies in self._resolve_requirements():
+                yield from dependencies
+        else:
+            try:
                 yield from map(sessions_by_id.__getitem__, self.func.requires)
+            except KeyError as exc:
+                msg = f"Session not found: {exc.args[0]}"
+                raise KeyError(msg) from exc
+
+    def _resolve_requirements(self) -> Iterator[tuple[str, Sequence[SessionRunner]]]:
+        if not self.func.requires:
+            return
+        sessions_by_signature = self.manifest.all_sessions_by_signature
+        parametrized_sessions = self.manifest.parametrized_sessions_by_name
+        try:
+            for requirement in self.func.requires:
+                if requirement in sessions_by_signature:
+                    yield requirement, (sessions_by_signature[requirement],)
+                else:
+                    yield requirement, parametrized_sessions[requirement]
         except KeyError as exc:
             msg = f"Session not found: {exc.args[0]}"
             raise KeyError(msg) from exc
+
+    def get_required_outputs(
+        self, results: Mapping[SessionRunner, Result] | None = None
+    ) -> dict[str, str]:
+        """Collect successful outputs for unambiguous dependency selectors."""
+        if not self.func.requires:
+            return {}
+        # Some matrix entries share a signature (e.g. "build-3.12"). The
+        # scheduler's signature map chooses a runner even for those aliases.
+        ambiguous = self.manifest._ambiguous_signatures()
+        outputs = {}
+        for requirement, dependencies in self._resolve_requirements():
+            if len(dependencies) == 1 and requirement not in ambiguous:
+                dependency = dependencies[0]
+                result = (
+                    dependency.result if results is None else results.get(dependency)
+                )
+                if (
+                    result is not None
+                    and result.status is Status.SUCCESS
+                    and result.output is not None
+                ):
+                    outputs[requirement] = result.output
+        return outputs
 
     def _create_venv(self) -> None:
         self.env_runner.ensure()
@@ -1272,13 +1327,21 @@ class SessionRunner:
                         self.friendly_name, self.func, self.global_config
                     )
                 self._create_venv()
-                session = Session(self)
+                required = (
+                    self._worker_required
+                    if self.global_config.no_dependencies
+                    else self.get_required_outputs()
+                )
+                session = Session(self, required=required)
                 session.env["NOX_CURRENT_SESSION"] = session.name
                 self.func(session)
 
             # Nothing went wrong; return a success.
             self.result = Result(
-                self, Status.SUCCESS, duration=time.perf_counter() - start
+                self,
+                Status.SUCCESS,
+                duration=time.perf_counter() - start,
+                output=session._output,
             )
 
         except nox.virtualenv.InterpreterNotFound as exc:
@@ -1354,6 +1417,7 @@ class Result:
         reason: str | None = None,
         *,
         duration: float = 0.0,
+        output: str | None = None,
     ) -> None:
         """Initialize the Result object.
 
@@ -1363,11 +1427,13 @@ class Result:
             status (~nox.sessions.Status): The final result status.
             reason (str): Additional info.
             duration (float): Time taken in seconds.
+            output (str | None): The private output of a successful session.
         """
         self.session = session
         self.status = status
         self.reason = reason
         self.duration = duration
+        self.output = output
 
     def __bool__(self) -> bool:
         return self.status.value > 0
