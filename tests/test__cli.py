@@ -281,6 +281,16 @@ def test_url_dependency() -> None:
     )
 
 
+def test_url_dependency_without_revision_matches_any_revision() -> None:
+    dist = FakeDistribution(
+        origin=SimpleNamespace(
+            url="https://github.com/a/package",
+            vcs_info=SimpleNamespace(requested_revision="v1.2.3"),
+        )
+    )
+    assert nox._cli.check_url_dependency("git+https://github.com/a/package", dist)  # type: ignore[arg-type]
+
+
 @pytest.mark.skipif(sys.version_info < (3, 13), reason="origin requires Python 3.13")
 @pytest.mark.parametrize("revision", [None, "v1.2.3"])
 def test_url_dependency_from_metadata(tmp_path: Path, revision: str | None) -> None:

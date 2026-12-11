@@ -232,7 +232,8 @@ def check_url_dependency(dep_url: str, dist: importlib.metadata.Distribution) ->
 
     vcs_info = getattr(origin, "vcs_info", None)
     requested_revision = getattr(vcs_info, "requested_revision", None)
-    if requested_revision is not None:
+    # A dependency without a revision accepts any installed revision.
+    if requested_revision is not None and "@" in dep_purl.path:
         origin_purl = urllib.parse.urlparse(f"{origin.url}@{requested_revision}")
     else:
         origin_purl = urllib.parse.urlparse(origin.url)
