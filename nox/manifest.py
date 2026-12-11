@@ -449,42 +449,44 @@ class Manifest:
     ) -> bool:
         """Enqueue the specified session in the queue.
 
-        If the session is already in the queue, or has been run already,
-        then this is a no-op.
+        A name selects sessions the same way ``nox --session`` does, so a
+        bare name of a parametrized session enqueues every parametrization.
+        Sessions that are already in the queue, or have run already, are
+        not added again.
 
         Args:
             session (Union[str, ~nox.session.Session]): The session to be
                 enqueued.
             posargs (Optional[List[str]]): If given, sets the positional
-                arguments *only* for the queued session. Otherwise, the
+                arguments *only* for the queued sessions. Otherwise, the
                 standard globally available positional arguments will be
                 used instead.
 
         Returns:
-            bool: Whether the session was added to the queue.
+            bool: Whether any session was added to the queue.
 
         Raises:
             ValueError: If the session was not found.
         """
-        # Sanity check: If this session is already in the queue, this is
-        # a no-op.
-        if session in self:
-            return False
+        matches = [
+            s
+            for s in self._all_sessions
+            if s == session
+            or (isinstance(session, str) and _normalized_session_match(session, s))
+        ]
+        if not matches:
+            msg = f"Session {session} not found."
+            raise ValueError(msg)
 
-        # Locate the session in the list of all sessions, and place it at
-        # the end of the queue.
-        for s in self._all_sessions:
-            if s == session or (
-                isinstance(session, str) and _normalized_session_match(session, s)
-            ):
-                if posargs is not None:
-                    s.posargs = list(posargs)
-                self._queue.append(s)
-                return True
-
-        # The session was not found in the list of sessions.
-        msg = f"Session {session} not found."
-        raise ValueError(msg)
+        added = False
+        for s in matches:
+            if s in self._queue or s in self._consumed:
+                continue
+            if posargs is not None:
+                s.posargs = list(posargs)
+            self._queue.append(s)
+            added = True
+        return added
 
 
 class KeywordLocals(Mapping[str, bool]):

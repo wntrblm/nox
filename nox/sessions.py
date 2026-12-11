@@ -967,8 +967,10 @@ class Session:
                 Passing the decorated function object is not currently
                 supported. For a session without a custom name, you can
                 pass the decorated function's ``__name__`` instead.
+                A bare name of a parametrized session queues every
+                parametrization, the same as ``nox -s``.
             posargs (Optional[Iterable[str]]): If given, sets the positional
-                arguments *only* for the queued session. Otherwise, the
+                arguments *only* for the queued sessions. Otherwise, the
                 standard globally available positional arguments will be
                 used instead.
 
