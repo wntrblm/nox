@@ -494,6 +494,41 @@ def test_add_dependencies_with_empty_parametrize_and_multiple_pythons() -> None:
     assert [session.name for session in manifest._queue] == ["empty", "empty"]
 
 
+@pytest.mark.parametrize(
+    "requirement",
+    ["tests(django='1.9')", 'tests(django="1.9")', "tests(django = '1.9')"],
+)
+def test_add_dependencies_parametrized_spelling(requirement: str) -> None:
+    cfg = create_mock_config()
+    manifest = Manifest({}, cfg)
+    func = Func(lambda _: None)
+    decoy = SessionRunner("tests", ["tests(django='2.0')"], func, cfg, manifest)
+    target = SessionRunner("tests", ["tests(django='1.9')"], func, cfg, manifest)
+    lint_func = Func(lambda _: None, requires=[requirement])
+    lint = SessionRunner("lint", ["lint"], lint_func, cfg, manifest)
+    for session in (decoy, target, lint):
+        manifest.add_session(session)
+    manifest.filter_by_name(("lint",))
+
+    # ``requires`` takes any spelling that ``-s`` takes.
+    assert list(lint.get_direct_dependencies()) == [target]
+    manifest.add_dependencies()
+    assert list(manifest._queue) == [target, lint]
+
+
+def test_add_dependencies_missing_keeps_spelling() -> None:
+    cfg = create_mock_config()
+    manifest = Manifest({}, cfg)
+    func = Func(lambda _: None, requires=['tests(django="1.9")'])
+    lint = SessionRunner("lint", ["lint"], func, cfg, manifest)
+    manifest.add_session(lint)
+
+    with pytest.raises(KeyError, match=r'Session not found: tests\(django="1.9"\)'):
+        list(lint.get_direct_dependencies())
+    with pytest.raises(KeyError, match=r'Session not found: tests\(django="1.9"\)'):
+        manifest.add_dependencies()
+
+
 def test_notify() -> None:
     manifest = Manifest({}, create_mock_config())
 

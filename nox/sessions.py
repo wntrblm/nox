@@ -1215,7 +1215,7 @@ class SessionRunner:
 
         Args:
             sessions_by_id (Mapping[str, ~nox.sessions.SessionRunner] | None): An
-                optional mapping from both dependency signatures and names to
+                optional mapping from both normalized dependency signatures and names to
                 corresponding ``SessionRunner``s. If this is not provided,
                 ``self.manifest.all_sessions_by_signature`` will be used to find the
                 sessions corresponding to signatures in ``self.func.requires``, and
@@ -1229,21 +1229,31 @@ class SessionRunner:
         Raises:
             KeyError: If a dependency's session could not be found.
         """
+        from nox.manifest import _normalize_arg  # noqa: PLC0415
+
+        requirement = ""
         try:
             if sessions_by_id is None:
-                sessions_by_signature = self.manifest.all_sessions_by_signature
+                sessions_by_signature = {
+                    _normalize_arg(signature): session
+                    for signature, session in (
+                        self.manifest.all_sessions_by_signature.items()
+                    )
+                }
                 parametrized_sessions_by_name = (
                     self.manifest.parametrized_sessions_by_name
                 )
                 for requirement in self.func.requires:
-                    if requirement in sessions_by_signature:
-                        yield sessions_by_signature[requirement]
+                    key = _normalize_arg(requirement)
+                    if key in sessions_by_signature:
+                        yield sessions_by_signature[key]
                     else:
-                        yield from parametrized_sessions_by_name[requirement]
+                        yield from parametrized_sessions_by_name[key]
             else:
-                yield from map(sessions_by_id.__getitem__, self.func.requires)
+                for requirement in self.func.requires:
+                    yield sessions_by_id[_normalize_arg(requirement)]
         except KeyError as exc:
-            msg = f"Session not found: {exc.args[0]}"
+            msg = f"Session not found: {requirement}"
             raise KeyError(msg) from exc
 
     def _create_venv(self) -> None:
