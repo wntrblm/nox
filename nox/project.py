@@ -68,8 +68,9 @@ def load_toml(
     ``.py`` extension / no extension to be considered a script. Other file
     extensions are not valid in this function. The default is ``"pyproject.toml"``.
 
-    If ``missing_ok``, this will return an empty dict if a script block was not
-    found, otherwise it will raise a error.
+    If ``missing_ok``, this will return an empty dict if the file can not be
+    read (for example it does not exist) or a script block was not found,
+    otherwise it will raise an error.
 
     Example:
 
@@ -81,14 +82,23 @@ def load_toml(
             session.install(*myscript_options["dependencies"])
     """
     filepath = Path(filename)
-    match filepath.suffix:
-        case ".toml":
-            return _load_toml_file(filepath)
-        case ".py" | "":
-            return _load_script_block(filepath, missing_ok=missing_ok)
-        case suffix:
-            msg = f"Extension must be .py or .toml, got {suffix}"
-            raise ValueError(msg)
+    try:
+        match filepath.suffix:
+            case ".toml":
+                return _load_toml_file(filepath)
+            case ".py" | "":
+                return _load_script_block(filepath, missing_ok=missing_ok)
+            case suffix:
+                msg = f"Extension must be .py or .toml, got {suffix}"
+                raise ValueError(msg)
+    except OSError:
+        # A path that exists but can not be read (a directory, or a file
+        # without read permission) is as unusable as an absent one, so
+        # ``missing_ok`` has to cover it too - otherwise the caller gets a
+        # traceback instead of an absent file.
+        if missing_ok:
+            return {}
+        raise
 
 
 def _load_toml_file(filepath: Path) -> dict[str, Any]:
@@ -98,13 +108,8 @@ def _load_toml_file(filepath: Path) -> dict[str, Any]:
 
 def _load_script_block(filepath: Path, *, missing_ok: bool) -> dict[str, Any]:
     name = "script"
-    try:
-        # Decode like Python does, skipping a UTF-8 BOM that would hide a block on the first line.
-        script = filepath.read_text(encoding="utf-8-sig")
-    except FileNotFoundError:
-        if missing_ok:
-            return {}
-        raise
+    # Decode like Python does, skipping a UTF-8 BOM that would hide a block on the first line.
+    script = filepath.read_text(encoding="utf-8-sig")
     matches = [m for m in REGEX.finditer(script) if m.group("type") == name]
 
     if not matches:

@@ -138,3 +138,24 @@ def test_load_missing_script_default_raises(tmp_path: Path) -> None:
     filepath = tmp_path / "noxfile.py"
     with pytest.raises(FileNotFoundError):
         nox.project.load_toml(filepath)
+
+
+def test_load_missing_toml_missing_ok(tmp_path: Path) -> None:
+    filepath = tmp_path / "pyproject.toml"
+    assert nox.project.load_toml(filepath, missing_ok=True) == {}
+
+
+@pytest.mark.parametrize("suffix", [".py", ".toml"])
+def test_load_unreadable_path_missing_ok(tmp_path: Path, suffix: str) -> None:
+    # The path exists but can not be read; ``missing_ok`` covers that too.
+    filepath = tmp_path / f"noxfile{suffix}"
+    filepath.mkdir()
+    assert nox.project.load_toml(filepath, missing_ok=True) == {}
+
+
+@pytest.mark.parametrize("suffix", [".py", ".toml"])
+def test_load_unreadable_path_default_raises(tmp_path: Path, suffix: str) -> None:
+    filepath = tmp_path / f"noxfile{suffix}"
+    filepath.mkdir()
+    with pytest.raises(OSError, match=filepath.name):
+        nox.project.load_toml(filepath)
