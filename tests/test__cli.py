@@ -293,6 +293,75 @@ def test_url_dependency_without_revision_matches_any_revision() -> None:
     assert nox._cli.check_url_dependency("git+https://github.com/a/package", dist)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize(
+    "dep_url",
+    [
+        "git+https://user:token@github.com/a/package@v1.2.3",
+        "git+https://github.com/a/package.git@v1.2.3",
+        "git+https://github.com/a/package/@v1.2.3",
+        "git+https://GitHub.com/a/package@v1.2.3",
+        "git+https://github.com/a/package@" + "a" * 40,
+    ],
+)
+def test_url_dependency_normalized(dep_url: str) -> None:
+    dist = FakeDistribution(
+        origin=SimpleNamespace(
+            url="https://github.com/a/package.git",
+            vcs_info=SimpleNamespace(requested_revision="v1.2.3", commit_id="a" * 40),
+        )
+    )
+    assert nox._cli.check_url_dependency(dep_url, dist)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "dep_url",
+    [
+        "git+https://github.com/a/package@v1.2.4",
+        "git+https://github.com/a/other@v1.2.3",
+        "git+https://github.com:8443/a/package@v1.2.3",
+        "git+https://gitlab.com/a/package@v1.2.3",
+    ],
+)
+def test_url_dependency_mismatch(dep_url: str) -> None:
+    dist = FakeDistribution(
+        origin=SimpleNamespace(
+            url="https://github.com/a/package",
+            vcs_info=SimpleNamespace(requested_revision="v1.2.3", commit_id="a" * 40),
+        )
+    )
+    assert not nox._cli.check_url_dependency(dep_url, dist)  # type: ignore[arg-type]
+
+
+def test_url_dependency_archive_with_at() -> None:
+    url = "https://example.com/builds/team@prod/pkg-1.0.tar.gz"
+    dist = FakeDistribution(origin=SimpleNamespace(url=url, archive_info=None))
+    assert nox._cli.check_url_dependency(url, dist)  # type: ignore[arg-type]
+
+
+def test_url_dependency_git_suffix_only_on_known_hosts() -> None:
+    dist = FakeDistribution(
+        origin=SimpleNamespace(
+            url="file:///srv/pkg",
+            vcs_info=SimpleNamespace(requested_revision=None, commit_id="a" * 40),
+        )
+    )
+    assert not nox._cli.check_url_dependency("git+file:///srv/pkg.git", dist)  # type: ignore[arg-type]
+
+
+def test_url_dependency_ssh_username() -> None:
+    dist = FakeDistribution(
+        origin=SimpleNamespace(
+            url="ssh://git@example.com/~/pkg.git",
+            vcs_info=SimpleNamespace(requested_revision=None, commit_id="a" * 40),
+        )
+    )
+    assert nox._cli.check_url_dependency("git+ssh://git@example.com/~/pkg.git", dist)  # type: ignore[arg-type]
+    assert not nox._cli.check_url_dependency(
+        "git+ssh://deploy@example.com/~/pkg.git",
+        dist,  # type: ignore[arg-type]
+    )
+
+
 @pytest.mark.skipif(sys.version_info < (3, 13), reason="origin requires Python 3.13")
 @pytest.mark.parametrize("revision", [None, "v1.2.3"])
 def test_url_dependency_from_metadata(tmp_path: Path, revision: str | None) -> None:

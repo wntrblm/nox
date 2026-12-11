@@ -238,16 +238,43 @@ def check_url_dependency(dep_url: str, dist: importlib.metadata.Distribution) ->
         return False
 
     dep_purl = urllib.parse.urlparse(dep_url)
+    origin_purl = urllib.parse.urlparse(origin.url)
 
+    # pip drops credentials, but can keep a user name such as "git" for SSH.
+    if origin_purl.username is not None and dep_purl.username != origin_purl.username:
+        return False
+    if (dep_purl.hostname, dep_purl.port) != (origin_purl.hostname, origin_purl.port):
+        return False
+
+    # Only VCS URLs carry an @revision; an archive path can contain "@".
     vcs_info = getattr(origin, "vcs_info", None)
-    requested_revision = getattr(vcs_info, "requested_revision", None)
-    # A dependency without a revision accepts any installed revision.
-    if requested_revision is not None and "@" in dep_purl.path:
-        origin_purl = urllib.parse.urlparse(f"{origin.url}@{requested_revision}")
-    else:
-        origin_purl = urllib.parse.urlparse(origin.url)
+    dep_path, has_revision, dep_revision = dep_purl.path.rpartition("@")
+    if vcs_info is None or not has_revision:
+        dep_path, has_revision = dep_purl.path, ""
+    host = origin_purl.hostname
+    if _normalize_url_path(dep_path, host) != _normalize_url_path(
+        origin_purl.path, host
+    ):
+        return False
 
-    return dep_purl.netloc == origin_purl.netloc and dep_purl.path == origin_purl.path
+    # A dependency without a revision accepts any installed revision.
+    if not has_revision:
+        return True
+    return dep_revision in {
+        getattr(vcs_info, "requested_revision", None),
+        getattr(vcs_info, "commit_id", None),
+    }
+
+
+# Hosts that serve a repository at both <path> and <path>.git.
+_GIT_SUFFIX_HOSTS = frozenset({"github.com", "gitlab.com", "bitbucket.org"})
+
+
+def _normalize_url_path(path: str, host: str | None) -> str:
+    path = path.rstrip("/")
+    if host in _GIT_SUFFIX_HOSTS:
+        path = path.removesuffix(".git")
+    return path
 
 
 def get_main_filename() -> str | None:
