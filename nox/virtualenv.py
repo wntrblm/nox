@@ -1170,13 +1170,8 @@ def _uv_rejects_interpreter(interpreter: Python) -> bool:
         )
     except specifiers.InvalidSpecifier:
         return False
-    major, floor_minor = floor
-    # Any minor up to well past today's releases is enough to find an allowed
-    # version at or above the floor.
-    return not any(
-        allowed.contains(f"{major}.{minor}", prereleases=True)
-        for minor in range(floor_minor, floor_minor + 50)
-    )
+    major, minor = floor
+    return (allowed & specifiers.SpecifierSet(f">={major}.{minor}")).is_unsatisfiable()
 
 
 def get_virtualenv(
