@@ -55,11 +55,23 @@ class CommandFailed(Exception):
 
 
 def which(
-    program: str | os.PathLike[str], paths: Sequence[str | os.PathLike[str]] | None
+    program: str | os.PathLike[str],
+    paths: Sequence[str | os.PathLike[str]] | None,
+    *,
+    env_path: str | None = None,
 ) -> str:
-    """Finds the full path to an executable."""
+    """Finds the full path to an executable.
+
+    Looks in ``paths`` first, then in ``env_path`` (the ``PATH`` the program
+    will run with, if it sets one), then in Nox's own ``PATH``.
+    """
     if paths is not None:
         full_path = shutil.which(program, path=os.pathsep.join(str(p) for p in paths))
+        if full_path:
+            return os.fspath(full_path)
+
+    if env_path:
+        full_path = shutil.which(program, path=env_path)
         if full_path:
             return os.fspath(full_path)
 
@@ -162,7 +174,16 @@ def run(
     cmd, args = args[0], args[1:]
     full_cmd = f"{cmd} {_shlex_join(args)}"
 
-    cmd_path = which(os.fspath(cmd), paths)
+    env_path = None
+    if env is not None:
+        if _PLATFORM.startswith("win"):
+            env_path = next(
+                (value for key, value in env.items() if key.upper() == "PATH"), None
+            )
+        else:
+            env_path = env.get("PATH")
+
+    cmd_path = which(os.fspath(cmd), paths, env_path=env_path)
     str_args = [os.fspath(arg) for arg in args]
 
     if log:
