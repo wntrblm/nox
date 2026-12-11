@@ -139,6 +139,9 @@ class Func:
         except KeyError as exc:
             msg = f"Cannot parametrize requires {dependency!r}: {exc.args[0]!r} is not a parametrize argument, and only a single, non-None python can be used as {{python}}."
             raise ValueError(msg) from None
+        except (AttributeError, IndexError, TypeError, ValueError) as exc:
+            msg = f"Cannot parametrize requires {dependency!r}: {exc}"
+            raise ValueError(msg) from None
 
 
 class Call(Func):
@@ -181,7 +184,7 @@ class Call(Func):
         return f"{self.__class__.__name__}(name={self.name!r}, call_spec={self.call_spec!r}, session_signature={self.session_signature!r})"
 
     def _format_fields(self) -> dict[str, Any]:
-        return {**super()._format_fields(), **self.call_spec}
+        return {**self.call_spec, **super()._format_fields()}
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         kwargs.update(self.call_spec)

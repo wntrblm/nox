@@ -623,3 +623,27 @@ def test_no_venv_backend_but_some_pythons() -> None:
     # check that the pythons were correctly removed (a log warning is also emitted)
     assert sessions[0].func.python is False
     assert sessions[0].func.should_warn == {WARN_PYTHONS_IGNORED: ["3.7", "3.8"]}
+
+
+def test_add_dependencies_parent_signature_with_braces() -> None:
+    manifest = Manifest({}, create_mock_config())
+
+    @nox.parametrize("opts", [{"a": 1}])
+    def tests(session: nox.Session, opts: dict[str, int]) -> None:
+        pass
+
+    def c(session: nox.Session) -> None:
+        pass
+
+    for session in manifest.make_session("tests", Func(tests)):
+        manifest.add_session(session)
+    for session in manifest.make_session("c", Func(c, requires=["tests"])):
+        manifest.add_session(session)
+
+    manifest.filter_by_name(["c"])
+    manifest.add_dependencies()
+
+    assert [session.friendly_name for session in manifest._queue] == [
+        "tests(opts={'a': 1})",
+        "c",
+    ]

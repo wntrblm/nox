@@ -967,3 +967,16 @@ def test_final_reduce() -> None:
     assert tasks.final_reduce([true, true], config) == 0
     assert tasks.final_reduce([true, false], config) == 1
     assert tasks.final_reduce([], config) == 0
+
+
+@pytest.mark.parametrize("requirement", ["a-{bar}", "a-{python.major}"])
+def test_filter_manifest_bad_requires_format(requirement: str) -> None:
+    def b(session: nox.Session) -> None:
+        pass
+
+    config = _options.options.namespace(
+        sessions=("b",), pythons=(), keywords=None, posargs=[]
+    )
+    func = nox._decorators.Func(b, python="3.12", requires=[requirement])
+    manifest = Manifest({"b": func}, config)
+    assert tasks.filter_manifest(manifest, config) == 3

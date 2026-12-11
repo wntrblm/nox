@@ -417,3 +417,13 @@ def test_requires_py_matches_python_function_argument() -> None:
     param = _parametrize.Param("3.11", arg_names=("python",))
 
     assert _decorators.Call(func, param).requires == ["build-3.11", "build-3.11"]
+
+
+def test_requires_python_prefers_session_python() -> None:
+    def f(session: nox.Session, python: str) -> None:
+        pass
+
+    func = _decorators.Func(f, python="3.12", requires=["build-{python}"])
+    param = _parametrize.Param("a", arg_names=("python",))
+
+    assert _decorators.Call(func, param).requires == ["build-3.12"]

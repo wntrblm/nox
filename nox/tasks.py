@@ -271,7 +271,7 @@ def filter_manifest(manifest: Manifest, global_config: NoxConfig) -> Manifest | 
                     list(session.get_direct_dependencies())
         else:
             manifest.add_dependencies()
-    except (KeyError, CycleError) as exc:
+    except (KeyError, ValueError, CycleError) as exc:
         logger.error("Error while resolving session dependencies.")
         logger.error(exc.args[0])
         return 3
