@@ -20,6 +20,7 @@ import ast
 import functools
 import itertools
 import operator
+import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
@@ -409,15 +410,20 @@ class Manifest:
         # session for each permutation.
         sessions = []
         calls = Call.generate_calls(func, func.parametrize)
-        for call in calls:
+        hyphenated = _hyphenated_signatures(calls, self._config)
+        for call, hyphenated_signature in zip(calls, hyphenated, strict=True):
             long_names = []
             if not multi or (
                 self._config.force_pythons
                 and call.python in (self._config.extra_pythons or ())
             ):
+                if hyphenated_signature:
+                    long_names.append(f"{name}{hyphenated_signature}")
                 long_names.append(f"{name}{call.session_signature}")
 
             if instance_name:
+                if hyphenated_signature:
+                    long_names.append(f"{instance_name}{hyphenated_signature}")
                 long_names.append(f"{instance_name}{call.session_signature}")
                 # Ensure that specifying session-python will run all parameterizations.
                 long_names.append(instance_name)
@@ -510,6 +516,25 @@ def keyword_match(expression: str, keywords: Iterable[str]) -> Any:
     # TODO: see if we can use ast.literal_eval here.
     my_locals = KeywordLocals(set(keywords))
     return eval(expression, {}, my_locals)  # noqa: S307
+
+
+def _hyphenated_signatures(calls: Sequence[Call], config: NoxConfig) -> list[str]:
+    """Build shell-friendly signatures for parametrized calls.
+
+    ``(resolution='highest')`` becomes ``-resolution-highest``. The original
+    signature stays selectable, so this only adds a name. A call gets an empty
+    string, meaning no hyphenated name, if the option is off, if the signature
+    has nothing left once punctuation is removed, or if another call of the same
+    session would get the same name.
+    """
+    if not config.hyphenated_session_names:
+        return [""] * len(calls)
+
+    slugs = [
+        re.sub(r"[^\w.]+", "-", call.session_signature[1:-1]).strip("-")
+        for call in calls
+    ]
+    return [f"-{slug}" if slug and slugs.count(slug) == 1 else "" for slug in slugs]
 
 
 def _null_session_func_(session: Session) -> None:

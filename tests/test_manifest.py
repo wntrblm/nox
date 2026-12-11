@@ -54,6 +54,7 @@ def create_mock_config() -> Any:
     cfg.default_venv_backend = None
     cfg.extra_pythons = None
     cfg.force_pythons = None
+    cfg.hyphenated_session_names = False
     cfg.posargs = []
     return cfg
 
@@ -399,6 +400,100 @@ def test_add_session_parametrized_multiple_pythons() -> None:
     for session in manifest.make_session("my_session", func):
         manifest.add_session(session)
     assert len(manifest) == 4
+
+
+def _hyphenated_manifest(func: Func, name: str = "tests") -> Manifest:
+    config = create_mock_config()
+    config.hyphenated_session_names = True
+    manifest = Manifest({}, config)
+    for session in manifest.make_session(name, func):
+        manifest.add_session(session)
+    return manifest
+
+
+def test_hyphenated_session_names_off_by_default() -> None:
+    manifest = Manifest({}, create_mock_config())
+
+    @nox.parametrize("resolution", ("highest", "lowest-direct"))
+    def tests(session: nox.Session, resolution: str) -> None:
+        pass
+
+    for session in manifest.make_session("tests", Func(tests, python=None)):
+        manifest.add_session(session)
+
+    assert [s.friendly_name for s in manifest] == [
+        "tests(resolution='highest')",
+        "tests(resolution='lowest-direct')",
+    ]
+
+
+def test_hyphenated_session_names() -> None:
+    @nox.parametrize("resolution", ("highest", "lowest-direct"))
+    def tests(session: nox.Session, resolution: str) -> None:
+        pass
+
+    manifest = _hyphenated_manifest(Func(tests, python=None))
+
+    assert [s.friendly_name for s in manifest] == [
+        "tests-resolution-highest",
+        "tests-resolution-lowest-direct",
+    ]
+    # The original names still select the same sessions.
+    manifest = _hyphenated_manifest(Func(tests, python=None))
+    manifest.filter_by_name(("tests(resolution='highest')",))
+    assert [s.friendly_name for s in manifest] == ["tests-resolution-highest"]
+
+
+def test_hyphenated_session_names_select_by_hyphenated_name() -> None:
+    @nox.parametrize("resolution", ("highest", "lowest-direct"))
+    def tests(session: nox.Session, resolution: str) -> None:
+        pass
+
+    manifest = _hyphenated_manifest(Func(tests, python=None))
+    manifest.filter_by_name(("tests-resolution-lowest-direct",))
+
+    assert [s.friendly_name for s in manifest] == ["tests-resolution-lowest-direct"]
+
+
+def test_hyphenated_session_names_with_python_and_multiple_params() -> None:
+    @nox.parametrize("a", (1, 2), ids=["x y", "z"])
+    @nox.parametrize("b", ("p",))
+    def tests(session: nox.Session, a: int, b: str) -> None:
+        pass
+
+    manifest = _hyphenated_manifest(Func(tests, python=["3.13", "3.14"]))
+
+    assert [s.signatures for s, _ in manifest.list_all_sessions()] == [
+        ["tests-3.13-b-p-x-y", "tests-3.13(b='p', x y)", "tests-3.13"],
+        ["tests-3.13-b-p-z", "tests-3.13(b='p', z)", "tests-3.13"],
+        ["tests-3.14-b-p-x-y", "tests-3.14(b='p', x y)", "tests-3.14"],
+        ["tests-3.14-b-p-z", "tests-3.14(b='p', z)", "tests-3.14"],
+    ]
+
+
+def test_hyphenated_session_names_keep_ambiguous_names() -> None:
+    @nox.parametrize("value", ("a b", "a-b", "c"))
+    def tests(session: nox.Session, value: str) -> None:
+        pass
+
+    manifest = _hyphenated_manifest(Func(tests, python=None))
+
+    # "a b" and "a-b" would both become "tests-value-a-b", so keep both originals.
+    assert [s.friendly_name for s in manifest] == [
+        "tests(value='a b')",
+        "tests(value='a-b')",
+        "tests-value-c",
+    ]
+
+
+def test_hyphenated_session_names_without_usable_text() -> None:
+    @nox.parametrize("value", ("!!!", "ok"), ids=["???", "ok"])
+    def tests(session: nox.Session, value: str) -> None:
+        pass
+
+    manifest = _hyphenated_manifest(Func(tests, python=None))
+
+    assert [s.friendly_name for s in manifest] == ["tests(???)", "tests-ok"]
 
 
 def test_add_session_parametrized_noop() -> None:

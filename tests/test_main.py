@@ -748,6 +748,39 @@ def test_main_list_with_empty_parametrize(
     assert "no_params" in stdout
 
 
+def test_main_list_hyphenated_session_names(
+    run_nox: Callable[..., tuple[Any, Any, Any]],
+) -> None:
+    noxfile = os.path.join(RESOURCES, "noxfile_hyphenated_names.py")
+    returncode, stdout, _ = run_nox(
+        f"--noxfile={noxfile}", "--list", "--hyphenated-session-names"
+    )
+    assert returncode == 0
+    assert "tests-resolution-highest" in stdout
+    assert "tests-resolution-lowest-direct" in stdout
+    assert "(" not in stdout
+
+    returncode, stdout, _ = run_nox(f"--noxfile={noxfile}", "--list")
+    assert returncode == 0
+    assert "tests(resolution='highest')" in stdout
+
+
+@pytest.mark.parametrize(
+    "session", ["tests-resolution-lowest-direct", "tests(resolution='lowest-direct')"]
+)
+def test_main_run_hyphenated_session_name(
+    run_nox: Callable[..., tuple[Any, Any, Any]], session: str
+) -> None:
+    noxfile = os.path.join(RESOURCES, "noxfile_hyphenated_names.py")
+    returncode, stdout, _ = run_nox(
+        f"--noxfile={noxfile}",
+        f"--session={session}",
+        "--hyphenated-session-names",
+    )
+    assert returncode == 0
+    assert stdout == "ran lowest-direct\n"
+
+
 def test_main_run_with_empty_parametrize(
     run_nox: Callable[..., tuple[Any, Any, Any]],
 ) -> None:
