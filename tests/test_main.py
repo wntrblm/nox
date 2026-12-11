@@ -714,8 +714,9 @@ def test_main_requires_bad_python_parametrization(
     run_nox: Callable[..., tuple[Any, Any, Any]],
 ) -> None:
     noxfile = os.path.join(RESOURCES, "noxfile_requires.py")
-    with pytest.raises(ValueError, match="Cannot parametrize requires"):
-        run_nox(f"--noxfile={noxfile}", "--session=q")
+    returncode, _, stderr = run_nox(f"--noxfile={noxfile}", "--session=q")
+    assert returncode == 3
+    assert "Cannot parametrize requires" in stderr
 
 
 @pytest.mark.parametrize("session", ["s", "t"])
