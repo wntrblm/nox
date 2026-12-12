@@ -209,11 +209,6 @@ def to_argv(config: OptionsBase) -> list[str]:
             and value == getattr(defaults, field.name)
         ):
             continue
-        choices = option.argparse_kwargs.get("choices")
-        if choices is not None and value not in choices:
-            # Values the CLI grammar can't express (e.g. the noxfile-only
-            # "uv|virtualenv" fallback syntax); the child re-derives them.
-            continue
         if option.negative_flags:
             argv.append(option.flags[-1] if value else option.negative_flags[-1])
             continue
