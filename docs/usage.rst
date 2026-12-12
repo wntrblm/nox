@@ -102,6 +102,10 @@ tags using ``-t`` or ``--tags`` to filter test sessions:
     nox -k "not my_tag"
     nox -t "my_tag" "my_other_tag"
 
+When combined with ``-s`` or ``NOXSESSION``, these filters apply to the explicitly
+named sessions. For example, ``nox -s tests -t my_tag`` only selects ``tests``
+sessions with the ``my_tag`` tag, along with their required sessions.
+
 .. _pytest-style keywords: https://docs.pytest.org/en/latest/usage.html#specifying-tests-selecting-tests
 
 
