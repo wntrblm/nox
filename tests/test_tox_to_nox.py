@@ -326,7 +326,7 @@ def test_runs_converted_command_phases(
         [sys.executable, "-m", "nox", "--no-venv", "-s", "phases"],
         cwd=tmp_path,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
         check=False,
     )
 
