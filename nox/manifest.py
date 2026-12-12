@@ -130,14 +130,6 @@ class Manifest:
             yield session, session in self._queue
 
     @property
-    def all_sessions_by_signature(self) -> dict[str, SessionRunner]:
-        return {
-            signature: session
-            for session in self._all_sessions
-            for signature in session.signatures
-        }
-
-    @property
     def parametrized_sessions_by_name(self) -> dict[str, list[SessionRunner]]:
         """Returns a mapping from names to all sessions that are parameterizations of
         the ``@session`` with each name.
