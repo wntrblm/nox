@@ -472,7 +472,7 @@ class NoxConfig(NoxfileOptions):
             "--usage",
             group="sessions",
             forward=Forward.NEVER,
-            argparse_kwargs={"nargs": 1},
+            argparse_kwargs={"nargs": 1, "action": "store"},
             help="Print the full docstring of a given session and exit. Raises if there is no docstring.",
         ),
     )
