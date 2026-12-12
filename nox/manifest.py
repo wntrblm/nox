@@ -14,12 +14,11 @@
 
 from __future__ import annotations
 
-__lazy_modules__ = {"ast", "itertools", "nox._resolver", "nox.sessions", "operator"}
+__lazy_modules__ = {"ast", "itertools", "nox._resolver", "nox.sessions"}
 
 import ast
 import functools
 import itertools
-import operator
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
@@ -140,15 +139,17 @@ class Manifest:
         The sessions in each returned list will occur in the same order as they occur in
         ``self._all_sessions``.
         """
-        parametrized_sessions = filter(operator.attrgetter("multi"), self._all_sessions)
-        key = operator.attrgetter("name")
-        # Note that ``sorted`` uses a stable sorting algorithm.
-        return {
-            name: list(sessions_parametrizing_name)
-            for name, sessions_parametrizing_name in itertools.groupby(
-                sorted(parametrized_sessions, key=key), key
-            )
-        }
+        groups: dict[str, list[SessionRunner]] = {}
+        for session in self._all_sessions:
+            if not session.multi:
+                continue
+            groups.setdefault(session.name, []).append(session)
+            # A Python-specific alias such as tests-3.12 can itself cover
+            # several calls. A primary signature identifies a single call.
+            instance_name = f"{session.name}-{session.func.python}"
+            if instance_name in session.signatures[1:]:
+                groups.setdefault(instance_name, []).append(session)
+        return groups
 
     def add_session(self, session: SessionRunner) -> None:
         """Add the given session to the manifest.
