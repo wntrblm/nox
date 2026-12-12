@@ -23,6 +23,7 @@ import sys
 import sysconfig
 from importlib import metadata
 from pathlib import Path
+from textwrap import dedent
 from typing import TYPE_CHECKING, Any, Literal
 from unittest import mock
 
@@ -700,6 +701,44 @@ def test_main_requires(
     returncode, stdout, _ = run_nox(f"--noxfile={noxfile}", "--sessions", *sessions)
     assert returncode == 0
     assert tuple(stdout.rstrip("\n").split("\n")) == expected_order
+
+
+@pytest.mark.parametrize("preselected", [(), ("prepare",)])
+def test_main_notify_schedules_prerequisites(
+    run_nox: Callable[..., tuple[int, str, str]],
+    tmp_path: Path,
+    preselected: tuple[str, ...],
+) -> None:
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        dedent("""\
+            import nox
+
+            @nox.session(python=False)
+            def start(session):
+                print("start")
+                session.notify("publish", posargs=["--upload"])
+
+            @nox.session(python=False)
+            def prepare(session):
+                print("prepare")
+
+            @nox.session(python=False, requires=["prepare"])
+            def collect(session):
+                print("collect")
+
+            @nox.session(python=False, requires=["collect"])
+            def publish(session):
+                print("publish", *session.posargs)
+            """),
+        encoding="utf-8",
+    )
+    returncode, stdout, stderr = run_nox(
+        "-f", str(noxfile), "-s", *preselected, "start"
+    )
+    assert returncode == 0, stderr
+    initial = ("prepare", "start") if preselected else ("start", "prepare")
+    assert stdout.splitlines() == [*initial, "collect", "publish --upload"]
 
 
 def test_main_requires_cycle(run_nox: Callable[..., tuple[Any, Any, Any]]) -> None:
