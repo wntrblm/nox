@@ -117,9 +117,11 @@ def main() -> None:
 
         config[name]["set_env"] = set_env
 
-        config[name]["commands"] = [
-            wrapjoin(shlex.split(c)) for c in section["commands"].strip().splitlines()
-        ]
+        for phase in ("commands_pre", "commands", "commands_post"):
+            config[name][phase] = [
+                wrapjoin(shlex.split(command))
+                for command in section.get(phase, "").strip().splitlines()
+            ]
 
         config[name]["deps"] = wrapjoin(
             [
