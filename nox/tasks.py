@@ -46,6 +46,7 @@ from nox.sessions import Result, Status, _duration_str, resolve_allow_parallel
 
 if TYPE_CHECKING:
     import types
+    from typing import Any
 
     from nox._options import NoxConfig
 
@@ -314,6 +315,18 @@ def _produce_listing(manifest: Manifest, global_config: NoxConfig) -> None:
     )
 
 
+def _json_safe_parameter(value: Any) -> Any:
+    try:
+        return json.loads(json.dumps(value, default=str))
+    except TypeError:
+        # The encoder's default callback is skipped for unsupported dict keys.
+        return str(value)
+
+
+def _json_safe_call_spec(call_spec: dict[str, Any]) -> dict[str, Any]:
+    return {name: _json_safe_parameter(value) for name, value in call_spec.items()}
+
+
 def _produce_json_listing(manifest: Manifest, global_config: NoxConfig) -> None:  # noqa: ARG001
     report = []
     for session, selected in manifest.list_all_sessions():
@@ -325,7 +338,9 @@ def _produce_json_listing(manifest: Manifest, global_config: NoxConfig) -> None:
                     "description": session.description or "",
                     "python": session.func.python,
                     "tags": session.tags,
-                    "call_spec": getattr(session.func, "call_spec", {}),
+                    "call_spec": _json_safe_call_spec(
+                        getattr(session.func, "call_spec", {})
+                    ),
                 }
             )
     print(json.dumps(report, default=str))
@@ -520,10 +535,13 @@ def create_report(
     # Write the JSON report.
     try:
         with open(global_config.report, "w", encoding="utf-8") as report_file:
+            sessions = [result.serialize() for result in results]
+            for session in sessions:
+                session["args"] = _json_safe_call_spec(session["args"])
             json.dump(
                 {
                     "result": int(all(results)),
-                    "sessions": [result.serialize() for result in results],
+                    "sessions": sessions,
                 },
                 report_file,
                 indent=2,
