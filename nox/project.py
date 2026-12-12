@@ -50,11 +50,11 @@ def __dir__() -> list[str]:
     return __all__
 
 
-# Note: the implementation (including this regex) taken from PEP 723
-# https://peps.python.org/pep-0723
+# The PEP 723 pattern with zero or more content lines, since every script
+# metadata field is optional.
 
 REGEX = re.compile(
-    r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$"
+    r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)*)^# ///$"
 )
 
 
