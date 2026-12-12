@@ -548,6 +548,7 @@ def test_notify() -> None:
 
     notified.python = None
     notified.venv_backend = None
+    notified.requires = []
 
     # Add the sessions to the manifest.
     for session in manifest.make_session("my_session", my_session):
@@ -666,6 +667,19 @@ def test_notify_exact_signature_queues_one() -> None:
 
     assert manifest.notify("tests(django='1.9')")
     assert list(manifest._queue) == [first]
+
+
+def test_notify_missing_prerequisite_does_not_change_queue() -> None:
+    config = create_mock_config()
+    pending = Func(lambda _: None)
+    target = Func(lambda _: None, requires=["missing"])
+    manifest = Manifest({"pending": pending, "target": target}, config)
+    manifest.filter_by_name(("pending",))
+
+    with pytest.raises(ValueError, match="Session not found: missing"):
+        manifest.notify("target")
+
+    assert [s.name for s in manifest] == ["pending"]
 
 
 def test_notify_error() -> None:

@@ -239,8 +239,11 @@ class Manifest:
         """
         self._queue = [x for x in self._queue if set(x.tags).intersection(tags)]
 
-    def add_dependencies(self) -> None:
+    def add_dependencies(self, extra_sessions: Sequence[SessionRunner] = ()) -> None:
         """Add direct and recursive dependencies to the queue.
+
+        Args:
+            extra_sessions: Sessions to schedule after the existing queue.
 
         Raises:
             KeyError: If any depended-on sessions are not found.
@@ -281,7 +284,8 @@ class Manifest:
         # Sessions without any signatures (e.g. the placeholder session created
         # when a parametrized session has an empty list of parameters) are not
         # in ``sessions_by_id``, so add any missing queued sessions to the graph.
-        for session in self._queue:
+        requested = [*self._queue, *extra_sessions]
+        for session in requested:
             dependency_graph.setdefault(
                 session, session.get_direct_dependencies(sessions_by_id)
             )
@@ -290,7 +294,7 @@ class Manifest:
         root = cast("SessionRunner", object())  # sentinel
         try:
             resolved_graph = list(
-                lazy_stable_topo_sort({**dependency_graph, root: self._queue}, root)
+                lazy_stable_topo_sort({**dependency_graph, root: requested}, root)
             )
         except CycleError as exc:
             raise CycleError(
@@ -298,10 +302,9 @@ class Manifest:
                 + " -> ".join(session.name for session in exc.args[1])
             ) from exc
 
-        # Remove fake parent sessions from the resolved graph.
-        self._queue = [
-            session for session in resolved_graph if session not in parent_sessions
-        ]
+        # Parent sessions are synthetic, and consumed sessions are already handled.
+        excluded = parent_sessions.union(self._consumed)
+        self._queue = [session for session in resolved_graph if session not in excluded]
 
     def make_session(
         self, name: str, func: Func, *, multi: bool = False
@@ -469,7 +472,8 @@ class Manifest:
             bool: Whether any session was added to the queue.
 
         Raises:
-            ValueError: If the session was not found.
+            ValueError: If the session or a prerequisite was not found, or if
+                prerequisites form a cycle.
         """
         matches = [
             s
@@ -481,15 +485,24 @@ class Manifest:
             msg = f"Session {session} not found."
             raise ValueError(msg)
 
-        added = False
-        for s in matches:
-            if s in self._queue or s in self._consumed:
-                continue
-            if posargs is not None:
-                s.posargs = list(posargs)
-            self._queue.append(s)
-            added = True
-        return added
+        pending = [
+            s for s in matches if s not in self._queue and s not in self._consumed
+        ]
+        if not pending:
+            return False
+
+        args = list(posargs) if posargs is not None else None
+        if any(s.func.requires for s in pending):
+            try:
+                self.add_dependencies(pending)
+            except KeyError as exc:
+                raise ValueError(*exc.args) from exc
+        else:
+            self._queue.extend(pending)
+        if args is not None:
+            for s in pending:
+                s.posargs = args.copy()
+        return True
 
 
 class KeywordLocals(Mapping[str, bool]):
