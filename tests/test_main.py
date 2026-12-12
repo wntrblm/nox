@@ -739,6 +739,47 @@ def test_main_requires_chain_fail(
     assert "Prerequisite session r was not successful" in stderr
 
 
+def test_main_requires_parameters_for_forced_python(
+    run_nox: Callable[..., tuple[int, str, str]], tmp_path: Path
+) -> None:
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        """import nox
+
+@nox.session
+@nox.parametrize("db", ["postgres", "sqlite"])
+def tests(session, db):
+    print(session.python, db)
+    if session.python == "3.12" and db == "postgres":
+        raise AssertionError("postgres failed")
+
+@nox.session(requires=["tests-{python}"])
+def coverage(session):
+    print(session.python, "coverage")
+""",
+        encoding="utf-8",
+    )
+    returncode, stdout, stderr = run_nox(
+        f"--noxfile={noxfile}",
+        "--no-venv",
+        "-P",
+        "3.11",
+        "3.12",
+        "-s",
+        "coverage-3.11",
+        "coverage-3.12",
+    )
+    assert stdout.splitlines() == [
+        "3.11 postgres",
+        "3.11 sqlite",
+        "3.11 coverage",
+        "3.12 postgres",
+        "3.12 sqlite",
+    ]
+    assert returncode == 1
+    assert "Session coverage-3.12 aborted: Prerequisite session" in stderr
+
+
 @pytest.mark.parametrize("session", ["w", "u"])
 def test_main_requries_modern_param(
     run_nox: Callable[..., tuple[Any, Any, Any]],

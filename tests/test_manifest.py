@@ -543,6 +543,31 @@ def test_requires_all_parameters_for_one_python(python: str | list[str]) -> None
     assert list(coverage.get_direct_dependencies()) == expected
 
 
+def test_requires_matches_all_sessions_sharing_a_python_alias() -> None:
+    @nox.parametrize("db", ["postgres", "sqlite"])
+    def tests(session: nox.Session, db: str) -> None:
+        pass
+
+    manifest = Manifest(
+        {
+            "tests": Func(tests, python="3.12"),
+            "tests-3.12": Func(lambda _: None, python=False),
+            "coverage": Func(lambda _: None, requires=["tests-3.12"]),
+        },
+        create_mock_config(),
+    )
+    coverage = manifest["coverage"]
+    manifest.filter_by_name(["coverage"])
+    manifest.add_dependencies()
+    assert [s.name for s in manifest._queue] == [
+        "tests",
+        "tests",
+        "tests-3.12",
+        "coverage",
+    ]
+    assert list(coverage.get_direct_dependencies()) == manifest._queue[:-1]
+
+
 def test_add_dependencies_missing_keeps_spelling() -> None:
     cfg = create_mock_config()
     manifest = Manifest({}, cfg)
