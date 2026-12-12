@@ -1247,10 +1247,10 @@ class SessionRunner:
                 )
                 for requirement in self.func.requires:
                     key = _normalize_arg(requirement)
-                    if key in sessions_by_signature:
-                        yield sessions_by_signature[key]
-                    else:
+                    if key in parametrized_sessions_by_name:
                         yield from parametrized_sessions_by_name[key]
+                    else:
+                        yield sessions_by_signature[key]
             else:
                 for requirement in self.func.requires:
                     yield sessions_by_id[_normalize_arg(requirement)]
