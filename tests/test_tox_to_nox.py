@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
@@ -251,6 +252,62 @@ def test_commands_keep_quoted_path_with_spaces(
     )
 
     assert "session.run('python', '--path', '/tmp/foo bar')" in result
+
+
+@pytest.mark.parametrize(
+    ("pre_exit", "main_exit", "expected_phases"),
+    [
+        pytest.param(0, 0, ["pre", "main", "post"], id="success"),
+        pytest.param(0, 1, ["pre", "main", "post"], id="main-fails"),
+        pytest.param(1, 0, ["pre", "post"], id="setup-fails"),
+        pytest.param(None, None, ["post"], id="cleanup-only"),
+    ],
+)
+def test_runs_converted_command_phases(
+    makeconfig: Callable[[str], str],
+    tmp_path: Path,
+    pre_exit: int | None,
+    main_exit: int | None,
+    expected_phases: list[str],
+) -> None:
+    tmp_path.joinpath("phase.py").write_text(
+        "import sys\n"
+        'with open("commands.log", "a", encoding="utf-8") as log:\n'
+        "    print(sys.argv[1], file=log)\n"
+        "sys.exit(int(sys.argv[2]))\n",
+        encoding="utf-8",
+    )
+    command_pre = "" if pre_exit is None else f"python phase.py pre {pre_exit}"
+    command_main = "" if main_exit is None else f"python phase.py main {main_exit}"
+    makeconfig(
+        textwrap.dedent(
+            f"""
+            [tox]
+            envlist = phases
+
+            [testenv:phases]
+            basepython = python{PYTHON_VERSION}
+            package = skip
+            commands_pre = {command_pre}
+            commands = {command_main}
+            commands_post = python phase.py post 0
+            """
+        )
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-m", "nox", "--no-venv", "-s", "phases"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == (1 if pre_exit or main_exit else 0), result.stderr
+    assert (
+        tmp_path.joinpath("commands.log").read_text(encoding="utf-8").splitlines()
+        == expected_phases
+    )
 
 
 def test_deps(makeconfig: Callable[[str], str]) -> None:
