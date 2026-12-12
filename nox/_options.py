@@ -66,6 +66,29 @@ av_opt_list_str: Validator = av.optional(
 av_opt_bool: Validator = av.optional(av.instance_of(bool))
 av_bool: Validator = av.instance_of(bool)
 
+
+def _validate_venv_backend(
+    instance: Any, attribute: attrs.Attribute[Any], value: Any
+) -> None:
+    """Check a backend name or a ``|``-separated fallback chain of backends.
+
+    ``argparse`` only applies ``choices`` to values given on the command line,
+    so the environment variable (and, through ``nox.options``, the Noxfile)
+    needs the same check here. Without it an unknown name reaches
+    :func:`nox.virtualenv.get_virtualenv` and only fails once the first
+    session is running, as a traceback instead of a usage error. A chain such
+    as ``uv|virtualenv`` stays valid; the backend selection resolves it.
+    """
+    av_str(instance, attribute, value)
+    unknown = [name for name in value.split("|") if name not in ALL_VENVS]
+    if unknown:
+        msg = (
+            f"{attribute.name!r} must be in {sorted(ALL_VENVS)!r} or a"
+            f" '|'-separated chain of them (got {value!r})"
+        )
+        raise ValueError(msg)
+
+
 GROUPS: dict[str, tuple[str, str]] = {
     "general": (
         "General options",
@@ -186,7 +209,7 @@ class NoxfileOptions(_option_set.OptionsBase):
     )
     default_venv_backend: str = attrs.field(
         default="virtualenv",
-        validator=av_str,
+        validator=_validate_venv_backend,
         metadata=opt(
             "-db",
             "--default-venv-backend",

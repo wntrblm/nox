@@ -284,6 +284,32 @@ class TestEnvVars:
 
         assert "'download_python' must be in" in capsys.readouterr().err
 
+    def test_invalid_default_venv_backend_is_a_clean_error(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """NOX_DEFAULT_VENV_BACKEND is checked like every other option.
+
+        ``argparse`` only applies ``choices`` to command-line values, so
+        without a validator the typo survives until the first session tries to
+        create its environment.
+        """
+        monkeypatch.setenv("NOX_DEFAULT_VENV_BACKEND", "virtulenv")
+
+        with pytest.raises(SystemExit):
+            _options.options.parse_args([])
+
+        assert "'default_venv_backend' must be in" in capsys.readouterr().err
+
+    def test_default_venv_backend_chain_from_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A "|" fallback chain is not a typo and stays accepted."""
+        monkeypatch.setenv("NOX_DEFAULT_VENV_BACKEND", "uv|virtualenv")
+
+        config = _options.options.parse_args([])
+
+        assert config.default_venv_backend == "uv|virtualenv"
+
 
 class TestReuseAliasPrecedence:
     """An explicit --reuse-venv on the command line now wins over the -r/-N
