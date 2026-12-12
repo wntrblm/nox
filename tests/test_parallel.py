@@ -513,9 +513,7 @@ def test_child_argv_minimal() -> None:
     assert "--" not in argv
 
 
-def test_child_argv_skips_fallback_backend() -> None:
-    # The "uv|virtualenv" fallback syntax is Noxfile-only and rejected on the
-    # command line, so it must not be forwarded to the child.
+def test_child_argv_forwards_fallback_backend() -> None:
     config = _options.options.namespace(
         noxfile="noxfile.py",
         default_venv_backend="uv|virtualenv",
@@ -530,8 +528,8 @@ def test_child_argv_skips_fallback_backend() -> None:
         _fake_runner(FakeSession("tests")),
         "r.json",
     )
-    assert "--default-venv-backend" not in argv
-    assert "--force-venv-backend" not in argv
+    assert argv[argv.index("--default-venv-backend") + 1] == "uv|virtualenv"
+    assert argv[argv.index("--force-venv-backend") + 1] == "uv|venv"
 
 
 def test_child_argv_pins_explicit_default_values() -> None:
