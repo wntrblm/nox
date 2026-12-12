@@ -78,6 +78,10 @@ By default Nox will run all sessions defined in the Noxfile. However, you can ch
 
 Nox will run these sessions in the same order they are specified.
 
+Options that take several values, like ``--session``, ``--python`` and
+``--tags``, can also be repeated: ``nox -s lint -s tests`` is the same as
+``nox -s lint tests``.
+
 If you have a :ref:`configured session's virtualenv <virtualenv config>`, you can choose to run only sessions with given Python versions:
 
 .. tabs::

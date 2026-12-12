@@ -247,13 +247,48 @@ class TestMerge:
 
     def test_repeated_sessions_flag_accumulates(self) -> None:
         """Repeating -s/--sessions accumulates all named sessions."""
-        config = self.parse_and_merge(["-s", "tests", "-s", "lint"], _options.NoxfileOptions())
+        config = self.parse_and_merge(
+            ["-s", "tests", "-s", "lint"], _options.NoxfileOptions()
+        )
         assert config.sessions == ["tests", "lint"]
 
     def test_repeated_sessions_flag_three(self) -> None:
         """Three -s flags all accumulate."""
-        config = self.parse_and_merge(["-s", "a", "-s", "b", "-s", "c"], _options.NoxfileOptions())
+        config = self.parse_and_merge(
+            ["-s", "a", "-s", "b", "-s", "c"], _options.NoxfileOptions()
+        )
         assert config.sessions == ["a", "b", "c"]
+
+    def test_repeated_list_flags_accumulate(self) -> None:
+        """Every list option accumulates, mixing repeated and multi-value forms."""
+        config = self.parse_and_merge(
+            [
+                "-s",
+                "a",
+                "b",
+                "-s",
+                "c",
+                "-p",
+                "3.12",
+                "-p",
+                "3.13",
+                "-t",
+                "x",
+                "-t",
+                "y",
+            ],
+            _options.NoxfileOptions(),
+        )
+        assert config.sessions == ["a", "b", "c"]
+        assert config.pythons == ["3.12", "3.13"]
+        assert config.tags == ["x", "y"]
+
+    def test_repeated_usage_flag_keeps_last(self) -> None:
+        """--usage takes one session, so a repeated flag keeps the last one."""
+        config = self.parse_and_merge(
+            ["--usage", "a", "--usage", "b"], _options.NoxfileOptions()
+        )
+        assert config.usage == ["b"]
 
     def test_env_sessions_suppress_noxfile_sessions(
         self, monkeypatch: pytest.MonkeyPatch
