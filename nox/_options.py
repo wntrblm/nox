@@ -67,26 +67,39 @@ av_opt_bool: Validator = av.optional(av.instance_of(bool))
 av_bool: Validator = av.instance_of(bool)
 
 
-def _validate_venv_backend(
-    instance: Any, attribute: attrs.Attribute[Any], value: Any
-) -> None:
+def check_venv_backend(value: str) -> str:
     """Check a backend name or a ``|``-separated fallback chain of backends.
 
-    ``argparse`` only applies ``choices`` to values given on the command line,
-    so the environment variable (and, through ``nox.options``, the Noxfile)
-    needs the same check here. Without it an unknown name reaches
-    :func:`nox.virtualenv.get_virtualenv` and only fails once the first
-    session is running, as a traceback instead of a usage error. A chain such
-    as ``uv|virtualenv`` stays valid; the backend selection resolves it.
+    Used for command-line, environment, and Noxfile values.
+
+    Raises:
+        ValueError: If any name in the chain is not a known backend.
     """
-    av_str(instance, attribute, value)
-    unknown = [name for name in value.split("|") if name not in ALL_VENVS]
-    if unknown:
+    if any(name not in ALL_VENVS for name in value.split("|")):
         msg = (
-            f"{attribute.name!r} must be in {sorted(ALL_VENVS)!r} or a"
-            f" '|'-separated chain of them (got {value!r})"
+            f"invalid venv backend {value!r} (expected one of"
+            f" {', '.join(ALL_VENVS)}, or a '|'-separated chain of them)"
         )
         raise ValueError(msg)
+    return value
+
+
+def _venv_backend_validator(
+    instance: Any, attribute: attrs.Attribute[Any], value: Any
+) -> None:
+    av_str(instance, attribute, value)
+    check_venv_backend(value)
+
+
+def _venv_backend_arg(value: str) -> str:
+    """``argparse`` type for venv backends that reports errors nicely."""
+    try:
+        return check_venv_backend(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+_VENV_BACKEND_ARGPARSE = {"type": _venv_backend_arg, "metavar": "BACKEND"}
 
 
 GROUPS: dict[str, tuple[str, str]] = {
@@ -209,16 +222,18 @@ class NoxfileOptions(_option_set.OptionsBase):
     )
     default_venv_backend: str = attrs.field(
         default="virtualenv",
-        validator=_validate_venv_backend,
+        validator=_venv_backend_validator,
         metadata=opt(
             "-db",
             "--default-venv-backend",
             group="environment",
             env_var="NOX_DEFAULT_VENV_BACKEND",
-            argparse_kwargs={"choices": list(ALL_VENVS)},
+            completer=_completers.venv_backend_completer,
+            argparse_kwargs=_VENV_BACKEND_ARGPARSE,
             help=(
                 "Virtual environment backend to use by default for Nox sessions, this is"
-                f" ``'virtualenv'`` by default but any of ``{list(ALL_VENVS)!r}`` are accepted."
+                f" ``'virtualenv'`` by default but any of ``{list(ALL_VENVS)!r}`` are accepted,"
+                " or a ``|``-separated fallback chain such as ``'uv|virtualenv'``."
             ),
         ),
     )
@@ -273,12 +288,13 @@ class NoxfileOptions(_option_set.OptionsBase):
     )
     force_venv_backend: str | None = attrs.field(
         default=None,
-        validator=av_opt_str,
+        validator=av.optional(_venv_backend_validator),
         metadata=opt(
             "-fb",
             "--force-venv-backend",
             group="environment",
-            argparse_kwargs={"choices": list(ALL_VENVS)},
+            completer=_completers.venv_backend_completer,
+            argparse_kwargs=_VENV_BACKEND_ARGPARSE,
             help=(
                 "Virtual environment backend to force-use for all Nox sessions in this run,"
                 " overriding any other venv backend declared in the Noxfile and ignoring"
