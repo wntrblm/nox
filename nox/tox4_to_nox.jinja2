@@ -2,7 +2,7 @@ import nox
 
 {% for envname, envconfig in config.items()|sort: %}
 @nox.session({%- if envconfig.base_python %}python='{{envconfig.base_python}}'{%- endif %})
-def {{fixname(envname)}}(session):
+def {{session_names[envname]}}(session):
     {%- if envconfig.description != '' %}
     """{{envconfig.description}}"""
     {%- endif %}
