@@ -1534,7 +1534,9 @@ class TestSessionRunner:
 
     def test_execute_with_manifest_null_session_func(self) -> None:
         runner = self.make_runner()
-        runner.func = nox.manifest._null_session_func
+        runner.func = nox._decorators.Func(
+            nox.manifest._null_session_func_, python=False
+        )
 
         result = runner.execute()
 
