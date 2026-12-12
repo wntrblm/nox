@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import re
 import shutil
@@ -757,6 +758,39 @@ def test_main_list_with_empty_parametrize(
     assert returncode == 0
     assert "regular" in stdout
     assert "no_params" in stdout
+
+
+@pytest.mark.parametrize("output", ["list", "report", "parallel"])
+def test_main_json_output_with_non_json_mapping_keys(
+    run_nox: Callable[..., tuple[int, str, str]], tmp_path: Path, output: str
+) -> None:
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        "import nox\n"
+        "@nox.session(python=False, allow_parallel=True)\n"
+        '@nox.parametrize("versions, options", '
+        '[({(3, 12): "stable"}, {"labels": ["ci"]})], ids=["versions"])\n'
+        "def example(session, versions, options):\n"
+        "    assert versions[(3, 12)] == 'stable'\n",
+        encoding="utf-8",
+    )
+    expected = {"versions": "{(3, 12): 'stable'}", "options": {"labels": ["ci"]}}
+    args: tuple[str, ...] = (f"--noxfile={noxfile}",)
+
+    if output == "list":
+        code, stdout, _ = run_nox(*args, "--list", "--json")
+        assert code == 0
+        assert [entry["call_spec"] for entry in json.loads(stdout)] == [expected]
+    else:
+        report = tmp_path / "report.json"
+        if output == "parallel":
+            args = (*args, "--parallel=2")
+        code, _, _ = run_nox(*args, f"--report={report}")
+        assert code == 0
+        entries = json.loads(report.read_text(encoding="utf-8"))["sessions"]
+        assert [(entry["result"], entry["args"]) for entry in entries] == [
+            ("success", expected)
+        ]
 
 
 def test_main_run_with_empty_parametrize(
