@@ -42,7 +42,6 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from packaging import specifiers, version
 
-import nox
 import nox.command
 from nox import _rattler
 from nox.logger import logger
@@ -608,6 +607,7 @@ class CondaEnv(ProcessEnv):
         reuse_existing (Optional[bool]): Flag indicating if the conda environment
             should be reused if it already exists at ``location``.
         conda_cmd (str): The name of the command, can be "conda" (default) or "mamba".
+        verbose (bool): Log the command that creates the environment.
     """
 
     is_sandboxed = True
@@ -625,6 +625,7 @@ class CondaEnv(ProcessEnv):
         reuse_existing: bool = False,
         venv_params: Sequence[str] = (),
         conda_cmd: str = "conda",
+        verbose: bool = False,
         **kwargs: Any,
     ) -> None:
         self.location_name = location
@@ -633,6 +634,7 @@ class CondaEnv(ProcessEnv):
         self.reuse_existing = reuse_existing
         self.venv_params = list(venv_params)
         self.conda_cmd = conda_cmd
+        self.verbose = verbose
         super().__init__(env={"CONDA_PREFIX": self.location, "VIRTUAL_ENV": None})
 
     def _clean_location(self) -> bool:
@@ -701,7 +703,7 @@ class CondaEnv(ProcessEnv):
 
         # Ensure the pip package is installed.
         cmd.extend(["pip", python_dep])
-        nox.command.run(cmd, silent=True, log=nox.options.verbose or False)
+        nox.command.run(cmd, silent=True, log=self.verbose)
 
     def _python_spec(self) -> str:
         """Conda spec for the requested interpreter.
@@ -820,6 +822,7 @@ class VirtualEnv(ProcessEnv):
             If not specified, this will use the currently running Python.
         reuse_existing (Optional[bool]): Flag indicating if the virtual environment
             should be reused if it already exists at ``location``.
+        verbose (bool): Log the command that creates the environment.
     """
 
     is_sandboxed = True
@@ -839,6 +842,7 @@ class VirtualEnv(ProcessEnv):
         reuse_existing: bool = False,
         venv_backend: str = "virtualenv",
         venv_params: Sequence[str] = (),
+        verbose: bool = False,
     ) -> None:
         # "pypy-" -> "pypy"
         if interpreter and interpreter.startswith("pypy-"):
@@ -852,6 +856,7 @@ class VirtualEnv(ProcessEnv):
         self._venv_backend = venv_backend
         self.venv_params = list(venv_params)
         self.download_python = download_python
+        self.verbose = verbose
         if venv_backend not in {"virtualenv", "venv", "uv"}:
             msg = f"venv_backend {venv_backend!r} not recognized"
             raise ValueError(msg)
@@ -1098,7 +1103,7 @@ class VirtualEnv(ProcessEnv):
             f"Creating virtual environment ({self.venv_backend}) using"
             f" {resolved_interpreter_name} in {self.location_name}"
         )
-        nox.command.run(cmd, silent=True, log=nox.options.verbose or False)
+        nox.command.run(cmd, silent=True, log=self.verbose)
 
         return True
 
@@ -1126,6 +1131,7 @@ def get_virtualenv(
     reuse_existing: bool,
     interpreter: Python = None,
     venv_params: Sequence[str] = (),
+    verbose: bool = False,
 ) -> ProcessEnv:
     # Support fallback backends
     for bk in backends:
@@ -1157,4 +1163,5 @@ def get_virtualenv(
         interpreter=interpreter,
         reuse_existing=reuse_existing,
         venv_params=venv_params,
+        verbose=verbose,
     )

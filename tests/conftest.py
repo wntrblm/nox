@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+import nox._options
 import nox.virtualenv
 
 if TYPE_CHECKING:
@@ -41,6 +42,17 @@ def reset_color_envvars(monkeypatch: pytest.MonkeyPatch) -> None:
 def clear_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     """Clear the cache for each test."""
     monkeypatch.setattr("nox.registry._REGISTRY", {})
+
+
+@pytest.fixture(autouse=True)
+def reset_nox_globals(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test a fresh ``nox.options`` and ``nox.needs_version``.
+
+    Loading a noxfile mutates these module globals.
+    """
+    monkeypatch.setattr(nox._options, "noxfile_options", nox._options.NoxfileOptions())
+    monkeypatch.setattr(nox, "options", nox._options.noxfile_options)
+    monkeypatch.setattr(nox, "needs_version", None)
 
 
 @pytest.fixture(autouse=True, scope="session")

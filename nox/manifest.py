@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
 
     from nox._options import NoxConfig
+    from nox._typing import Python
 
 __all__ = ["WARN_PYTHONS_IGNORED", "Manifest", "keyword_match"]
 
@@ -83,13 +84,15 @@ class Manifest:
                 self.add_session(session)
 
     def __contains__(self, needle: str | SessionRunner) -> bool:
-        return (
-            needle in self._queue
-            or needle in self._consumed
-            or any(
-                session.name == needle or needle in session.signatures
-                for session in itertools.chain(self._queue, self._consumed)
-            )
+        if needle in self._queue or needle in self._consumed:
+            return True
+        if not isinstance(needle, str):
+            return False
+        # A session is also named the way ``-s`` accepts it, not only by an
+        # exact signature.
+        return any(
+            _normalized_session_match(needle, session)
+            for session in itertools.chain(self._queue, self._consumed)
         )
 
     def __iter__(self) -> Manifest:
@@ -97,7 +100,7 @@ class Manifest:
 
     def __getitem__(self, key: str) -> SessionRunner:
         for session in itertools.chain(self._queue, self._consumed):
-            if session.name == key or key in session.signatures:
+            if _normalized_session_match(key, session):
                 return session
         raise KeyError(key)
 
@@ -243,7 +246,10 @@ class Manifest:
             KeyError: If any depended-on sessions are not found.
             ~nox._resolver.CycleError: If a dependency cycle is encountered.
         """
-        sessions_by_id = self.all_sessions_by_signature
+        sessions_by_id = {
+            _normalize_arg(signature): session
+            for signature, session in self.all_sessions_by_signature.items()
+        }
 
         # For each session that was parametrized from a list of Pythons, create a fake
         # parent session that depends on it.
@@ -312,42 +318,18 @@ class Manifest:
             Sequence[~nox.session.Session]: A sequence of Session objects
                 bound to this manifest and configuration.
         """
-        sessions = []
-
-        # If the backend is "none", we won't parametrize `python`.
-        backend = (
-            self._config.force_venv_backend
-            or func.venv_backend
-            or self._config.default_venv_backend
+        func.python, ignored = self._expand_python(
+            func.python, func.venv_backend, multi=multi
         )
-        if backend == "none" and isinstance(func.python, (list, tuple, set)):
+        if ignored is not None:
             # we can not log a warning here since the session is maybe deselected.
             # instead let's set a flag, to warn later when session is actually run.
-            func.should_warn[WARN_PYTHONS_IGNORED] = func.python
-            func.python = False
-
-        if self._config.extra_pythons:
-            # If extra python is provided, expand the func.python list to
-            # include additional python interpreters
-            extra_pythons: Sequence[str] = self._config.extra_pythons
-            if isinstance(func.python, (list, tuple, set)):
-                func.python = _unique_list(*func.python, *extra_pythons)
-            elif not multi and func.python:
-                # If this is multi, but there is only a single interpreter, it
-                # is the reentrant case. The extra_python interpreter shouldn't
-                # be added in that case. If func.python is False, the session
-                # has no backend; if None, it uses the same interpreter as Nox.
-                # Otherwise, add the extra specified python.
-                assert isinstance(func.python, str)
-                func.python = _unique_list(func.python, *extra_pythons)
-            elif not func.python and self._config.force_pythons:
-                # If a python is forced by the user, but the underlying function
-                # has no version parametrised, add it as sole occupant to func.python
-                func.python = _unique_list(*extra_pythons)
+            func.should_warn[WARN_PYTHONS_IGNORED] = ignored
 
         # If the func has the python attribute set to a list, we'll need
         # to expand them. Duplicates would make identical sessions.
         if isinstance(func.python, (list, tuple, set)):
+            sessions = []
             for python in _unique_list(*func.python):
                 single_func = func.copy()
                 single_func.python = python
@@ -355,14 +337,74 @@ class Manifest:
 
             return sessions
 
+        instance_name = f"{name}-{func.python}" if func.python else None
+        return self._make_runners(name, instance_name, func, multi=multi)
+
+    def _expand_python(
+        self, python: Python, venv_backend: str | None, *, multi: bool = False
+    ) -> tuple[Python, Iterable[str] | None]:
+        """Apply the backend and the extra/forced pythons to ``python``.
+
+        Returns the expanded python (a list gives one instance each), and the
+        pythons that are ignored because the backend is "none", if any.
+        """
+        # If the backend is "none", we won't parametrize `python`.
+        backend = (
+            self._config.force_venv_backend
+            or venv_backend
+            or self._config.default_venv_backend
+        )
+        ignored: Iterable[str] | None = None
+        if backend == "none" and isinstance(python, (list, tuple, set)):
+            ignored = python
+            python = False
+
+        if self._config.extra_pythons:
+            # If extra python is provided, expand the python list to
+            # include additional python interpreters
+            extra_pythons: Sequence[str] = self._config.extra_pythons
+            if isinstance(python, (list, tuple, set)):
+                python = _unique_list(*python, *extra_pythons)
+            elif not multi and python:
+                # If this is multi, but there is only a single interpreter, it
+                # is the reentrant case. The extra_python interpreter shouldn't
+                # be added in that case. If python is False, the session
+                # has no backend; if None, it uses the same interpreter as Nox.
+                # Otherwise, add the extra specified python.
+                assert isinstance(python, str)
+                python = _unique_list(python, *extra_pythons)
+            elif not python and self._config.force_pythons:
+                # If a python is forced by the user, but the underlying function
+                # has no version parametrised, add it as sole occupant.
+                python = _unique_list(*extra_pythons)
+
+        return python, ignored
+
+    def _make_runners(
+        self,
+        name: str,
+        instance_name: str | None,
+        func: Func,
+        *,
+        multi: bool,
+    ) -> list[SessionRunner]:
+        """Create the runner(s) for a function with one interpreter.
+
+        Args:
+            name: The session name.
+            instance_name: The name with the interpreter, if it has one.
+            func: The session function.
+            multi: Whether the function is a member of a set of sessions
+                with different interpreters.
+        """
         # Simple case: If this function is not parametrized, then make
         # a simple session.
         if not hasattr(func, "parametrize"):
             long_names = []
             if not multi:
                 long_names.append(name)
-            if func.python:
-                long_names.append(f"{name}-{func.python}")
+            if instance_name:
+                long_names.append(instance_name)
 
             return [
                 SessionRunner(name, long_names, func, self._config, self, multi=multi)
@@ -370,8 +412,8 @@ class Manifest:
 
         # Since this function is parametrized, we need to add a distinct
         # session for each permutation.
-        parametrize = func.parametrize
-        calls = Call.generate_calls(func, parametrize)
+        sessions = []
+        calls = Call.generate_calls(func, func.parametrize)
         for call in calls:
             long_names = []
             if not multi or (
@@ -380,10 +422,10 @@ class Manifest:
             ):
                 long_names.append(f"{name}{call.session_signature}")
 
-            if func.python:
-                long_names.append(f"{name}-{func.python}{call.session_signature}")
+            if instance_name:
+                long_names.append(f"{instance_name}{call.session_signature}")
                 # Ensure that specifying session-python will run all parameterizations.
-                long_names.append(f"{name}-{func.python}")
+                long_names.append(instance_name)
 
             sessions.append(
                 SessionRunner(name, long_names, call, self._config, self, multi=multi)
@@ -392,10 +434,14 @@ class Manifest:
         # Edge case: If the parameters made it such that there were no valid
         # calls, add an empty, do-nothing session.
         if not calls:
+            null_func = Func(
+                _null_session_func_,
+                python=False,
+                tags=getattr(func, "tags", None),
+                default=getattr(func, "default", True),
+            )
             sessions.append(
-                SessionRunner(
-                    name, [], _null_session_func, self._config, self, multi=multi
-                )
+                SessionRunner(name, [], null_func, self._config, self, multi=multi)
             )
 
         # Return the list of sessions.
@@ -406,40 +452,44 @@ class Manifest:
     ) -> bool:
         """Enqueue the specified session in the queue.
 
-        If the session is already in the queue, or has been run already,
-        then this is a no-op.
+        A name selects sessions the same way ``nox --session`` does, so a
+        bare name of a parametrized session enqueues every parametrization.
+        Sessions that are already in the queue, or have run already, are
+        not added again.
 
         Args:
             session (Union[str, ~nox.session.Session]): The session to be
                 enqueued.
             posargs (Optional[List[str]]): If given, sets the positional
-                arguments *only* for the queued session. Otherwise, the
+                arguments *only* for the queued sessions. Otherwise, the
                 standard globally available positional arguments will be
                 used instead.
 
         Returns:
-            bool: Whether the session was added to the queue.
+            bool: Whether any session was added to the queue.
 
         Raises:
             ValueError: If the session was not found.
         """
-        # Sanity check: If this session is already in the queue, this is
-        # a no-op.
-        if session in self:
-            return False
+        matches = [
+            s
+            for s in self._all_sessions
+            if s == session
+            or (isinstance(session, str) and _normalized_session_match(session, s))
+        ]
+        if not matches:
+            msg = f"Session {session} not found."
+            raise ValueError(msg)
 
-        # Locate the session in the list of all sessions, and place it at
-        # the end of the queue.
-        for s in self._all_sessions:
-            if s == session or s.name == session or session in s.signatures:  # noqa: PLR1714
-                if posargs is not None:
-                    s.posargs = list(posargs)
-                self._queue.append(s)
-                return True
-
-        # The session was not found in the list of sessions.
-        msg = f"Session {session} not found."
-        raise ValueError(msg)
+        added = False
+        for s in matches:
+            if s in self._queue or s in self._consumed:
+                continue
+            if posargs is not None:
+                s.posargs = list(posargs)
+            self._queue.append(s)
+            added = True
+        return added
 
 
 class KeywordLocals(Mapping[str, bool]):
@@ -492,9 +542,14 @@ def _normalized_session_match(session_name: str, session: SessionRunner) -> bool
 @functools.cache
 def _normalize_arg(arg: str) -> str:
     """Normalize arg for comparison."""
+    # Only the parametrize args are Python. The name and Python version are
+    # compared as text, so that ``tests-3.1`` does not match ``tests-3.10``.
+    prefix, paren, params = arg.partition("(")
+    if not paren:
+        return arg
     try:
-        return str(ast.dump(ast.parse(arg)))
-    except (TypeError, SyntaxError):
+        return prefix.strip() + str(ast.dump(ast.parse(f"_{paren}{params}")))
+    except (TypeError, SyntaxError, ValueError):
         return arg
 
 

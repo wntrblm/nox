@@ -351,7 +351,8 @@ Queuing sessions
 
 If you want to queue up (or "notify") another session from the current one, you
 can use the ``session.notify`` function. Pass the session name string, the same
-name you would use with ``nox --session``:
+name you would use with ``nox --session``. A bare name of a parametrized session
+queues every parametrization:
 
 .. code-block:: python
 
@@ -485,7 +486,7 @@ Install packages with conda:
 
 .. code-block:: python
 
-    session.conda_install("pytest", channels=["conda-forge"])
+    session.conda_install("pytest", channel="conda-forge")
 
 It is possible to install packages with pip into the conda environment, but
 it's a best practice to only install pip packages with the ``--no-deps`` option.

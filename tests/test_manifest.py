@@ -31,6 +31,7 @@ from nox.manifest import (
     _normalized_session_match,
     _null_session_func,
 )
+from nox.sessions import SessionRunner
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -67,11 +68,27 @@ def test__normalize_arg() -> None:
         == "datetime.datetime(1990; 2, 18),"
     )
 
+    # ast.parse raises ValueError for null bytes on Python 3.10
+    assert _normalize_arg("x(\x00)") == "x(\x00)"
+
 
 def test__normalized_session_match() -> None:
     session_mock = mock.MagicMock()
     session_mock.signatures = ['test(foo="bar")']
     assert _normalized_session_match("test(foo='bar')", session_mock)
+
+
+def test__normalized_session_match_python_version() -> None:
+    session_mock = mock.MagicMock()
+    session_mock.name = "tests"
+    session_mock.signatures = ["tests-3.10", "tests-3.10(x=1.0)"]
+    assert _normalized_session_match("tests-3.10", session_mock)
+    assert _normalized_session_match("tests-3.10(x=1.00)", session_mock)
+    assert not _normalized_session_match("tests-3.1", session_mock)
+    assert not _normalized_session_match("tests-3.1(x=1.0)", session_mock)
+
+    session_mock.signatures = ["tests-3.1"]
+    assert not _normalized_session_match("tests-3.10", session_mock)
 
 
 def test_init() -> None:
@@ -180,6 +197,14 @@ def test_filter_by_name_not_found() -> None:
     manifest = Manifest(sessions, create_mock_config())
     with pytest.raises(KeyError):
         manifest.filter_by_name(("baz",))
+
+
+def test_filter_by_name_python_version_not_found() -> None:
+    sessions = create_mock_sessions()
+    sessions["foo"].python = "3.10"
+    manifest = Manifest(sessions, create_mock_config())
+    with pytest.raises(KeyError, match=r"foo-3\.1\b"):
+        manifest.filter_by_name(("foo-3.1",))
 
 
 def test_filter_by_python_interpreter() -> None:
@@ -398,7 +423,32 @@ def test_add_session_parametrized_noop() -> None:
 
     session = manifest["my_session"]
 
-    assert session.func == _null_session_func
+    assert session.func.func is _null_session_func.func
+
+
+def test_add_session_parametrized_noop_keeps_tags_and_default() -> None:
+    manifest = Manifest({}, create_mock_config())
+
+    @nox.parametrize("param", ())
+    def my_session(session: nox.Session, param: object) -> None:
+        pass
+
+    for session in manifest.make_session(
+        "my_session", Func(my_session, python=None, tags=["lint"], default=False)
+    ):
+        manifest.add_session(session)
+
+    assert manifest["my_session"].tags == ["lint"]
+    manifest.filter_by_default()
+    assert len(manifest) == 0
+
+    manifest = Manifest({}, create_mock_config())
+    for session in manifest.make_session(
+        "my_session", Func(my_session, python=None, tags=["lint"])
+    ):
+        manifest.add_session(session)
+    manifest.filter_by_tags(["lint"])
+    assert [session.name for session in manifest] == ["my_session"]
 
 
 def test_add_dependencies_with_empty_parametrize() -> None:
@@ -442,6 +492,41 @@ def test_add_dependencies_with_empty_parametrize_and_multiple_pythons() -> None:
     manifest.add_dependencies()
 
     assert [session.name for session in manifest._queue] == ["empty", "empty"]
+
+
+@pytest.mark.parametrize(
+    "requirement",
+    ["tests(django='1.9')", 'tests(django="1.9")', "tests(django = '1.9')"],
+)
+def test_add_dependencies_parametrized_spelling(requirement: str) -> None:
+    cfg = create_mock_config()
+    manifest = Manifest({}, cfg)
+    func = Func(lambda _: None)
+    decoy = SessionRunner("tests", ["tests(django='2.0')"], func, cfg, manifest)
+    target = SessionRunner("tests", ["tests(django='1.9')"], func, cfg, manifest)
+    lint_func = Func(lambda _: None, requires=[requirement])
+    lint = SessionRunner("lint", ["lint"], lint_func, cfg, manifest)
+    for session in (decoy, target, lint):
+        manifest.add_session(session)
+    manifest.filter_by_name(("lint",))
+
+    # ``requires`` takes any spelling that ``-s`` takes.
+    assert list(lint.get_direct_dependencies()) == [target]
+    manifest.add_dependencies()
+    assert list(manifest._queue) == [target, lint]
+
+
+def test_add_dependencies_missing_keeps_spelling() -> None:
+    cfg = create_mock_config()
+    manifest = Manifest({}, cfg)
+    func = Func(lambda _: None, requires=['tests(django="1.9")'])
+    lint = SessionRunner("lint", ["lint"], func, cfg, manifest)
+    manifest.add_session(lint)
+
+    with pytest.raises(KeyError, match=r'Session not found: tests\(django="1.9"\)'):
+        list(lint.get_direct_dependencies())
+    with pytest.raises(KeyError, match=r'Session not found: tests\(django="1.9"\)'):
+        manifest.add_dependencies()
 
 
 def test_notify() -> None:
@@ -515,6 +600,72 @@ def test_notify_with_posargs() -> None:
     assert session.posargs == cfg.posargs
     assert manifest.notify("my_session", posargs=["--an-arg"])
     assert session.posargs == ["--an-arg"]
+
+
+def test_notify_parametrized_spelling() -> None:
+    cfg = create_mock_config()
+    manifest = Manifest({}, cfg)
+    func = Func(lambda _: None)
+    decoy = SessionRunner("tests", ["tests(django='2.0')"], func, cfg, manifest)
+    target = SessionRunner("tests", ["tests(django='1.9')"], func, cfg, manifest)
+    for session in (decoy, target):
+        manifest.add_session(session)
+
+    # Nothing selected yet.
+    manifest.filter_by_name(())
+
+    # ``-s 'tests(django="1.9")'`` runs the 1.9 session, and notify takes the
+    # same spelling ("the same name you would use with nox --session").
+    assert manifest.notify('tests(django="1.9")')
+    assert target in manifest
+    assert decoy not in manifest
+
+    # Already queued, whichever spelling names it.
+    assert not manifest.notify("tests(django = '1.9')")
+    assert len(manifest) == 1
+    assert manifest['tests(django="1.9")'] is target
+
+
+def _parametrized_manifest() -> tuple[Manifest, SessionRunner, SessionRunner]:
+    cfg = create_mock_config()
+    manifest = Manifest({}, cfg)
+    func = Func(lambda _: None)
+    first = SessionRunner("tests", ["tests(django='1.9')"], func, cfg, manifest)
+    second = SessionRunner("tests", ["tests(django='2.0')"], func, cfg, manifest)
+    for session in (first, second):
+        manifest.add_session(session)
+    manifest.filter_by_name(())
+    return manifest, first, second
+
+
+def test_notify_bare_name_queues_all_parametrizations() -> None:
+    manifest, first, second = _parametrized_manifest()
+
+    # Same as ``-s tests``: every parametrization.
+    assert manifest.notify("tests", posargs=["--x"])
+    assert list(manifest._queue) == [first, second]
+    assert first.posargs == second.posargs == ["--x"]
+
+    assert not manifest.notify("tests")
+    assert len(manifest) == 2
+
+
+def test_notify_bare_name_adds_missing_parametrizations() -> None:
+    manifest, first, second = _parametrized_manifest()
+
+    assert manifest.notify("tests(django='1.9')")
+    assert next(manifest) is first
+
+    # ``first`` ran already, so only ``second`` is added.
+    assert manifest.notify("tests")
+    assert list(manifest._queue) == [second]
+
+
+def test_notify_exact_signature_queues_one() -> None:
+    manifest, first, _ = _parametrized_manifest()
+
+    assert manifest.notify("tests(django='1.9')")
+    assert list(manifest._queue) == [first]
 
 
 def test_notify_error() -> None:

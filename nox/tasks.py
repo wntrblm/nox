@@ -41,7 +41,7 @@ from nox import _merge, registry
 from nox._resolver import CycleError
 from nox._version import InvalidVersionSpecifier, VersionCheckFailed, check_nox_version
 from nox.logger import logger
-from nox.manifest import WARN_PYTHONS_IGNORED, Manifest
+from nox.manifest import WARN_PYTHONS_IGNORED, Manifest, _normalized_session_match
 from nox.sessions import Result, Status, _duration_str, resolve_allow_parallel
 
 if TYPE_CHECKING:
@@ -379,7 +379,7 @@ def honor_usage_request(manifest: Manifest, global_config: NoxConfig) -> Manifes
     # non-default sessions can also be looked up.
     session = None
     for _ in manifest._all_sessions:
-        if _.name == name or name in _.signatures:
+        if _normalized_session_match(name, _):
             session = _
             break
 
@@ -501,7 +501,7 @@ def print_summary(
 
 def create_report(
     results: Sequence_Results_T, global_config: NoxConfig
-) -> Sequence_Results_T:
+) -> Sequence_Results_T | int:
     """Write a report to the location designated in the config, if any.
 
     Args:
@@ -510,23 +510,29 @@ def create_report(
 
     Returns:
         results (Sequence[~nox.sessions.Result]): The results passed
-            to this function, unmodified.
+            to this function, unmodified, or ``2`` when the report could not
+            be written.
     """
     # Sanity check: If no JSON report was requested, this is a no-op.
     if global_config.report is None:
         return results
 
     # Write the JSON report.
-    with open(global_config.report, "w", encoding="utf-8") as report_file:
-        json.dump(
-            {
-                "result": int(all(results)),
-                "sessions": [result.serialize() for result in results],
-            },
-            report_file,
-            indent=2,
-            default=str,
-        )
+    try:
+        with open(global_config.report, "w", encoding="utf-8") as report_file:
+            json.dump(
+                {
+                    "result": int(all(results)),
+                    "sessions": [result.serialize() for result in results],
+                },
+                report_file,
+                indent=2,
+                default=str,
+            )
+    except OSError as error:
+        # The path is the user's, so report it instead of showing a traceback
+        logger.error(f"Failed to write JSON report to {global_config.report}: {error}")
+        return 2
 
     # Return back the results passed to this task.
     return results

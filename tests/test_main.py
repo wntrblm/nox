@@ -151,18 +151,29 @@ def test_main_no_venv(
         sys_exit.assert_called_once_with(0)
 
 
-def test_main_no_venv_error() -> None:
-    # Check that --no-venv can not be set together with a non-none --force-venv-backend
-    sys.argv = [
-        sys.executable,
-        "--noxfile",
-        "noxfile.py",
-        "--force-venv-backend",
-        "conda",
-        "--no-venv",
-    ]
-    with pytest.raises(ValueError, match="You can not use"):
+def test_main_no_venv_error(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Check that --no-venv can not be set together with a non-none --force-venv-backend.
+    # Like every other cross-option conflict, this is reported as a usage error
+    # (exit code 2) rather than raised out of finalize().
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            sys.executable,
+            "--noxfile",
+            "noxfile.py",
+            "--force-venv-backend",
+            "conda",
+            "--no-venv",
+        ],
+    )
+    with pytest.raises(SystemExit) as excinfo:
         nox.main()
+    assert excinfo.value.code == 2
+    _, err = capsys.readouterr()
+    assert "You can not use `--no-venv` with a non-none `--force-venv-backend`" in err
 
 
 def test_main_param_force_python(
@@ -1040,6 +1051,63 @@ def test_main_color_conflict(
     assert "color" in err
 
 
+@pytest.mark.parametrize(
+    ("env_var", "color_opt", "expected"),
+    [
+        ("NO_COLOR", "--forcecolor", True),
+        ("NO_COLOR", "--force-color", True),
+        ("FORCE_COLOR", "--nocolor", False),
+        ("FORCE_COLOR", "--no-color", False),
+    ],
+)
+def test_main_color_option_overrides_env(
+    monkeypatch: pytest.MonkeyPatch, env_var: str, color_opt: str, expected: bool
+) -> None:
+    """A color flag wins over the opposite environment variable."""
+    monkeypatch.setenv(env_var, "1")
+    monkeypatch.setattr(sys, "argv", [sys.executable, color_opt])
+    with mock.patch("nox.workflow.execute") as execute:
+        execute.return_value = 0
+        with mock.patch.object(sys, "exit") as mock_exit:
+            nox.main()
+        mock_exit.assert_called_once_with(0)
+        config = execute.call_args[1]["global_config"]
+        assert config.color is expected
+
+
+def test_main_no_color_wins_over_force_color(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NO_COLOR takes precedence when FORCE_COLOR is set as well."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr(sys, "argv", [sys.executable])
+    with mock.patch("nox.workflow.execute") as execute:
+        execute.return_value = 0
+        with (
+            mock.patch("sys.stdout.isatty", return_value=True),
+            mock.patch.object(sys, "exit") as mock_exit,
+        ):
+            nox.main()
+        mock_exit.assert_called_once_with(0)
+        config = execute.call_args[1]["global_config"]
+        assert config.color is False
+
+
+def test_main_color_conflict_with_env(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Passing both flags stays an error, whatever the environment says."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr(sys, "argv", [sys.executable, "--forcecolor", "--nocolor"])
+    with pytest.raises(SystemExit) as excinfo:
+        nox.main()
+    assert excinfo.value.code == 2
+    _, err = capsys.readouterr()
+    assert "Can not specify both --no-color and --force-color." in err
+
+
 def test_main_force_python(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["nox", "--force-python=3.11"])
     with mock.patch("nox.workflow.execute", return_value=0) as execute:
@@ -1060,6 +1128,46 @@ def test_main_reuse_existing_virtualenvs_no_install(
     assert config.reuse_existing_virtualenvs
     assert config.no_install
     assert config.reuse_venv == "yes"
+
+
+@pytest.mark.parametrize(
+    ("reuse_venv", "marker_survives"), [("never", False), ("always", True)]
+)
+def test_main_repeated_session_reuse_venv(
+    run_nox: Callable[..., tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reuse_venv: str,
+    marker_survives: bool,
+) -> None:
+    monkeypatch.setattr(nox, "options", nox._options.NoxfileOptions())
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        """from pathlib import Path
+
+import nox
+
+@nox.session(venv_backend="virtualenv")
+def check(session):
+    marker = Path(session.virtualenv.location) / "marker"
+    print(marker.exists())
+    marker.touch()
+""",
+        encoding="utf-8",
+    )
+
+    returncode, stdout, stderr = run_nox(
+        "-f",
+        str(noxfile),
+        "--no-dependencies",
+        f"--reuse-venv={reuse_venv}",
+        "-s",
+        "check",
+        "check",
+    )
+
+    assert returncode == 0, stderr
+    assert stdout.splitlines() == ["False", str(marker_survives)]
 
 
 @pytest.mark.parametrize(
@@ -1180,10 +1288,6 @@ def test_main_noxfile_options_reuse_venv_compat_check(
     else:
         noxfile_path = generate_noxfile_options(reuse_venv=reuse_venv)
     cmd_args += ["--noxfile", str(noxfile_path)]
-
-    # Reset nox.options
-    monkeypatch.setattr(nox._options, "noxfile_options", nox._options.NoxfileOptions())
-    monkeypatch.setattr(nox, "options", nox._options.noxfile_options)
 
     # Execute
     monkeypatch.setattr(sys, "argv", cmd_args)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.metadata
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -11,11 +12,13 @@ import typing
 from types import SimpleNamespace
 
 import packaging.requirements
+import packaging.specifiers
 import packaging.version
 import pytest
 import python_discovery
 
 import nox._cli
+import nox._options
 import nox.virtualenv
 
 if typing.TYPE_CHECKING:
@@ -273,9 +276,110 @@ def test_url_dependency() -> None:
         "https://github.com/a/package@v1.2.3",
         FakeDistribution(  # type: ignore[arg-type]
             origin=SimpleNamespace(
-                url="https://github.com/a/package", requested_revision="v1.2.3"
+                url="https://github.com/a/package",
+                vcs_info=SimpleNamespace(requested_revision="v1.2.3"),
             )
         ),
+    )
+
+
+def test_url_dependency_without_revision_matches_any_revision() -> None:
+    dist = FakeDistribution(
+        origin=SimpleNamespace(
+            url="https://github.com/a/package",
+            vcs_info=SimpleNamespace(requested_revision="v1.2.3"),
+        )
+    )
+    assert nox._cli.check_url_dependency("git+https://github.com/a/package", dist)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "dep_url",
+    [
+        "git+https://user:token@github.com/a/package@v1.2.3",
+        "git+https://github.com/a/package/@v1.2.3",
+        "git+https://GitHub.com/a/package@v1.2.3",
+        "git+https://github.com/a/package@" + "a" * 40,
+    ],
+)
+def test_url_dependency_normalized(dep_url: str) -> None:
+    dist = FakeDistribution(
+        origin=SimpleNamespace(
+            url="https://github.com/a/package",
+            vcs_info=SimpleNamespace(requested_revision="v1.2.3", commit_id="a" * 40),
+        )
+    )
+    assert nox._cli.check_url_dependency(dep_url, dist)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "dep_url",
+    [
+        "git+https://github.com/a/package@v1.2.4",
+        "git+https://github.com/a/other@v1.2.3",
+        "git+https://github.com/a/package.git@v1.2.3",
+        "git+https://github.com:8443/a/package@v1.2.3",
+        "git+https://gitlab.com/a/package@v1.2.3",
+    ],
+)
+def test_url_dependency_mismatch(dep_url: str) -> None:
+    dist = FakeDistribution(
+        origin=SimpleNamespace(
+            url="https://github.com/a/package",
+            vcs_info=SimpleNamespace(requested_revision="v1.2.3", commit_id="a" * 40),
+        )
+    )
+    assert not nox._cli.check_url_dependency(dep_url, dist)  # type: ignore[arg-type]
+
+
+def test_url_dependency_archive_with_at() -> None:
+    url = "https://example.com/builds/team@prod/pkg-1.0.tar.gz"
+    dist = FakeDistribution(origin=SimpleNamespace(url=url, archive_info=None))
+    assert nox._cli.check_url_dependency(url, dist)  # type: ignore[arg-type]
+
+
+def test_url_dependency_git_suffix_is_distinct() -> None:
+    dist = FakeDistribution(
+        origin=SimpleNamespace(
+            url="file:///srv/pkg",
+            vcs_info=SimpleNamespace(requested_revision=None, commit_id="a" * 40),
+        )
+    )
+    assert not nox._cli.check_url_dependency("git+file:///srv/pkg.git", dist)  # type: ignore[arg-type]
+
+
+def test_url_dependency_ssh_username() -> None:
+    dist = FakeDistribution(
+        origin=SimpleNamespace(
+            url="ssh://git@example.com/~/pkg.git",
+            vcs_info=SimpleNamespace(requested_revision=None, commit_id="a" * 40),
+        )
+    )
+    assert nox._cli.check_url_dependency("git+ssh://git@example.com/~/pkg.git", dist)  # type: ignore[arg-type]
+    assert not nox._cli.check_url_dependency(
+        "git+ssh://deploy@example.com/~/pkg.git",
+        dist,  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.skipif(sys.version_info < (3, 13), reason="origin requires Python 3.13")
+@pytest.mark.parametrize("revision", [None, "v1.2.3"])
+def test_url_dependency_from_metadata(tmp_path: Path, revision: str | None) -> None:
+    vcs_info = {"vcs": "git", "commit_id": "a" * 40}
+    if revision is not None:
+        vcs_info["requested_revision"] = revision
+    tmp_path.joinpath("direct_url.json").write_text(
+        json.dumps({"url": "https://github.com/a/package", "vcs_info": vcs_info}),
+        encoding="utf-8",
+    )
+    dist = importlib.metadata.PathDistribution(tmp_path)
+    url = "git+https://github.com/a/package"
+    if revision is not None:
+        url += f"@{revision}"
+
+    assert nox._cli.check_url_dependency(url, dist)
+    assert not nox._cli.check_url_dependency(
+        "git+https://github.com/a/package@other", dist
     )
 
 
@@ -286,7 +390,8 @@ def test_dependencies_with_url(monkeypatch: pytest.MonkeyPatch) -> None:
         "distribution",
         lambda _: FakeDistribution(
             SimpleNamespace(
-                url="https://github.com/wntrblm/nox", requested_revision="2024.10.09"
+                url="https://github.com/wntrblm/nox",
+                vcs_info=SimpleNamespace(requested_revision="2024.10.09"),
             )
         ),
     )
@@ -506,6 +611,57 @@ def test_main_restores_outer_pythonpath(
 
     assert os.environ["PYTHONPATH"] == "/outer/packages"
     assert "NOX_OUTER_PYTHONPATH" not in os.environ
+
+
+@pytest.mark.parametrize(
+    ("noxfile_verbose", "cli_args", "expected"),
+    [
+        (False, [], False),
+        (True, [], True),
+        (False, ["--verbose"], True),
+        (True, ["--no-verbose"], False),
+    ],
+)
+@pytest.mark.usefixtures("script_mode_exec")
+def test_script_mode_verbose(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    noxfile_verbose: bool,
+    cli_args: list[str],
+    expected: bool,
+) -> None:
+    noxfile = tmp_path / "script.py"
+    noxfile.write_text(
+        '# /// script\n# requires-python = ">=3.10"\n# ///\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(nox, "options", nox._options.NoxfileOptions())
+    nox.options.verbose = noxfile_verbose
+    monkeypatch.setenv("NOX_SCRIPT_MODE", "reuse")
+    monkeypatch.setattr(
+        sys, "argv", [str(noxfile), "--envdir", str(tmp_path), *cli_args]
+    )
+    monkeypatch.setattr(nox._cli, "get_main_filename", lambda: str(noxfile))
+    monkeypatch.setattr(nox._cli, "check_dependencies", lambda _deps: False)
+    monkeypatch.setattr(
+        nox._cli,
+        "_venv_python_version",
+        lambda venv: "3.9.0" if venv._reused else "3.12.0",
+    )
+
+    calls: list[tuple[object, object]] = []
+
+    def fake_get_virtualenv(*_args: object, **kwargs: object) -> SimpleNamespace:
+        reuse = kwargs["reuse_existing"]
+        calls.append((reuse, kwargs.get("verbose", False)))
+        return make_fake_script_venv(_reused=reuse)
+
+    monkeypatch.setattr(nox.virtualenv, "get_virtualenv", fake_get_virtualenv)
+
+    with pytest.raises(SystemExit) as excinfo:
+        nox.main()
+
+    assert excinfo.value.code == 0
+    assert calls == [(True, expected), (False, expected)]
 
 
 @pytest.mark.parametrize(
@@ -734,10 +890,36 @@ def test_run_script_mode_none_backend(
 def test_dependencies_with_version(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(nox._cli, "get_dependencies", lambda x: [x])
     monkeypatch.setattr(
-        importlib.metadata, "version", lambda x: {"nox": "2024.10.09", "uv": "0.4.5"}[x]
+        importlib.metadata,
+        "version",
+        lambda x: {"nox": "2024.10.09", "uv": "0.4.5", "virtualenv": "21.0.0b1"}[x],
     )
 
     assert nox._cli.check_dependencies(["nox", "uv"])
     assert nox._cli.check_dependencies(["nox==2024.10.09", "uv>=0.4"])
     assert nox._cli.check_dependencies(["nox<=2025", "uv~=0.4.2"])
     assert not nox._cli.check_dependencies(["nox==2024.10.10", "uv"])
+    # An installed prerelease satisfies plain specs, but PEP 440 ordering
+    # applies: a beta predates its final release.
+    assert nox._cli.check_dependencies(["nox", "virtualenv>=20.15"])
+    assert not nox._cli.check_dependencies(["nox", "virtualenv>=21"])
+
+
+def test_dependencies_with_invalid_installed_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(nox._cli, "get_dependencies", lambda x: [x])
+    monkeypatch.setattr(
+        importlib.metadata,
+        "version",
+        lambda x: {"nox": "2024.10.09", "legacy": "1.0-foo-bar"}[x],
+    )
+
+    assert not nox._cli.check_dependencies(["nox", "legacy>=1"])
+
+    # packaging 26+ returns False itself, so force the packaging<26 path
+    def raise_invalid(*args: object, **kwargs: object) -> bool:
+        raise packaging.version.InvalidVersion
+
+    monkeypatch.setattr(packaging.specifiers.SpecifierSet, "contains", raise_invalid)
+    assert not nox._cli.check_dependencies(["nox", "legacy>=1"])

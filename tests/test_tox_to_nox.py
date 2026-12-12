@@ -95,6 +95,8 @@ def test_skipinstall(makeconfig: Callable[[str], str]) -> None:
         )
     )
 
+    compile(result, "noxfile.py", "exec")
+
     assert (
         result
         == textwrap.dedent(
@@ -104,6 +106,7 @@ def test_skipinstall(makeconfig: Callable[[str], str]) -> None:
 
     @nox.session(python='python{PYTHON_VERSION}')
     def py{PYTHON_VERSION_NODOT}(session):
+        pass
     """
         ).lstrip()
     )
@@ -435,6 +438,38 @@ def test_dash_in_envname(makeconfig: Callable[[str], str]) -> None:
 
         @nox.session(python='python{PYTHON_VERSION}')
         def test_with_dash(session):
+            session.install('.')
+        """
+        ).lstrip()
+    )
+
+
+def test_dotted_envname(makeconfig: Callable[[str], str]) -> None:
+    result = makeconfig(
+        textwrap.dedent(
+            f"""
+            [tox]
+            envlist = {PYTHON_VERSION}, py{PYTHON_VERSION}-lint
+
+            [testenv]
+            basepython = python{PYTHON_VERSION}
+            """
+        )
+    )
+
+    assert (
+        result
+        == textwrap.dedent(
+            f"""
+        import nox
+
+
+        @nox.session(python='python{PYTHON_VERSION}')
+        def _{PYTHON_VERSION.replace(".", "_")}(session):
+            session.install('.')
+
+        @nox.session(python='python{PYTHON_VERSION}')
+        def py{PYTHON_VERSION.replace(".", "_")}_lint(session):
             session.install('.')
         """
         ).lstrip()
