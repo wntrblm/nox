@@ -751,7 +751,11 @@ def _parse_conda_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     for param in params:
         opt, _, value = param.partition("=")
         if opt in {"-c", "--channel", "--file"} and not value:
-            value = next(params)
+            following = next(params, None)
+            if following is None:
+                msg = f"Expected a value after the {param!r} option."
+                raise ValueError(msg)
+            value = following
         if opt in {"-c", "--channel"}:
             channels.append(value)
         elif opt == "--file":
