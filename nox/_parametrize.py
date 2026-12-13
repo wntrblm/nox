@@ -165,16 +165,24 @@ def parametrize_decorator(
         _arg_values_list = list(arg_values_list)
 
     # if ids aren't specified at all, make them an empty list for zip.
-    if not ids:
-        ids = []
+    ids_list = list(ids) if ids else []
+    tags_list = list(tags) if tags is not None else []
 
-    if tags is None:
-        tags = []
+    # Extra ids or tags have no parameter set to attach to. Without this
+    # check, zip_longest pads the values with None and Param(*None) fails
+    # with a TypeError that does not mention ids or tags.
+    for name, entries in (("ids", ids_list), ("tags", tags_list)):
+        if len(entries) > len(_arg_values_list):
+            msg = (
+                f"parametrize {name} has {len(entries)} entries for "
+                f"{len(_arg_values_list)} parameter sets"
+            )
+            raise ValueError(msg)
 
     # Generate params for each item in the param_args_values list.
     param_specs: list[Param] = []
     for param_arg_values, param_id, param_tags in itertools.zip_longest(
-        _arg_values_list, ids, tags
+        _arg_values_list, ids_list, tags_list
     ):
         if isinstance(param_arg_values, Param):
             param_spec = param_arg_values.copy()
