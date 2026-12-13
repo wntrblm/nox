@@ -114,11 +114,14 @@ If you have a :ref:`parametrized <parametrized>` session such as:
 
 .. code-block:: python
 
+    import nox
+
+    @nox.session
     @nox.parametrize('django', ['1.9', '2.0'])
     def tests(session, django):
         ...
 
-Then running ``nox --session tests`` will actually run all parametrized versions of the session. If you want the run the session with a particular set of parametrized arguments, you can specify them with the session name:
+Running ``nox --session tests`` runs both versions of the session. To run just one, include the parameter value in the session name:
 
 .. code-block:: console
 
