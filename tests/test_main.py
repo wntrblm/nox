@@ -151,18 +151,29 @@ def test_main_no_venv(
         sys_exit.assert_called_once_with(0)
 
 
-def test_main_no_venv_error() -> None:
-    # Check that --no-venv can not be set together with a non-none --force-venv-backend
-    sys.argv = [
-        sys.executable,
-        "--noxfile",
-        "noxfile.py",
-        "--force-venv-backend",
-        "conda",
-        "--no-venv",
-    ]
-    with pytest.raises(ValueError, match="You can not use"):
+def test_main_no_venv_error(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Check that --no-venv can not be set together with a non-none --force-venv-backend.
+    # Like every other cross-option conflict, this is reported as a usage error
+    # (exit code 2) rather than raised out of finalize().
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            sys.executable,
+            "--noxfile",
+            "noxfile.py",
+            "--force-venv-backend",
+            "conda",
+            "--no-venv",
+        ],
+    )
+    with pytest.raises(SystemExit) as excinfo:
         nox.main()
+    assert excinfo.value.code == 2
+    _, err = capsys.readouterr()
+    assert "You can not use `--no-venv` with a non-none `--force-venv-backend`" in err
 
 
 def test_main_param_force_python(

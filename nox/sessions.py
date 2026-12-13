@@ -989,8 +989,10 @@ class Session:
                 Passing the decorated function object is not currently
                 supported. For a session without a custom name, you can
                 pass the decorated function's ``__name__`` instead.
+                A bare name of a parametrized session queues every
+                parametrization, the same as ``nox -s``.
             posargs (Optional[Iterable[str]]): If given, sets the positional
-                arguments *only* for the queued session. Otherwise, the
+                arguments *only* for the queued sessions. Otherwise, the
                 standard globally available positional arguments will be
                 used instead.
 
@@ -1238,7 +1240,7 @@ class SessionRunner:
 
         Args:
             sessions_by_id (Mapping[str, ~nox.sessions.SessionRunner] | None): An
-                optional mapping from both dependency signatures and names to
+                optional mapping from both normalized dependency signatures and names to
                 corresponding ``SessionRunner``s. If this is not provided,
                 ``self.manifest.all_sessions_by_signature`` will be used to find the
                 sessions corresponding to signatures in ``self.func.requires``, and
@@ -1252,29 +1254,36 @@ class SessionRunner:
         Raises:
             KeyError: If a dependency's session could not be found.
         """
-        if sessions_by_id is None:
-            for _, dependencies in self._resolve_requirements():
-                yield from dependencies
-        else:
-            try:
-                yield from map(sessions_by_id.__getitem__, self.func.requires)
-            except KeyError as exc:
-                msg = f"Session not found: {exc.args[0]}"
-                raise KeyError(msg) from exc
+        for _, _, dependencies in self._resolve_requirements(sessions_by_id):
+            yield from dependencies
 
-    def _resolve_requirements(self) -> Iterator[tuple[str, Sequence[SessionRunner]]]:
-        if not self.func.requires:
-            return
-        sessions_by_signature = self.manifest.all_sessions_by_signature
-        parametrized_sessions = self.manifest.parametrized_sessions_by_name
+    def _resolve_requirements(
+        self, sessions_by_id: Mapping[str, SessionRunner] | None = None
+    ) -> Iterator[tuple[str, str, Sequence[SessionRunner]]]:
+        from nox.manifest import _normalize_arg  # noqa: PLC0415
+
+        requirement = ""
         try:
-            for requirement in self.func.requires:
-                if requirement in sessions_by_signature:
-                    yield requirement, (sessions_by_signature[requirement],)
+            requirements = self.func.requires
+            if not requirements:
+                return
+            parametrized_sessions: Mapping[str, Sequence[SessionRunner]] = {}
+            if sessions_by_id is None:
+                sessions_by_id = {
+                    _normalize_arg(signature): session
+                    for signature, session in (
+                        self.manifest.all_sessions_by_signature.items()
+                    )
+                }
+                parametrized_sessions = self.manifest.parametrized_sessions_by_name
+            for requirement in requirements:
+                key = _normalize_arg(requirement)
+                if key in sessions_by_id:
+                    yield requirement, key, (sessions_by_id[key],)
                 else:
-                    yield requirement, parametrized_sessions[requirement]
+                    yield requirement, key, parametrized_sessions[key]
         except KeyError as exc:
-            msg = f"Session not found: {exc.args[0]}"
+            msg = f"Session not found: {requirement}"
             raise KeyError(msg) from exc
 
     def get_required_outputs(
@@ -1287,8 +1296,8 @@ class SessionRunner:
         # scheduler's signature map chooses a runner even for those aliases.
         ambiguous = self.manifest._ambiguous_signatures()
         outputs = {}
-        for requirement, dependencies in self._resolve_requirements():
-            if len(dependencies) == 1 and requirement not in ambiguous:
+        for requirement, key, dependencies in self._resolve_requirements():
+            if len(dependencies) == 1 and key not in ambiguous:
                 dependency = dependencies[0]
                 result = (
                     dependency.result if results is None else results.get(dependency)

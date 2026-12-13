@@ -510,10 +510,17 @@ def singleton(session, flavor):
     session.set_output(flavor)
 
 @nox.session(python="3.12")
-@nox.parametrize("flavor", [nox.param("a", id="a"), nox.param("b", id="b")])
+@nox.parametrize("flavor", ["a", "b"])
 def matrix(session, flavor):
     if flavor == "b":
         session.set_output("qualified")
+
+@nox.session
+@nox.parametrize("flavor", [nox.param("first", id="flavor='same'"),
+                            nox.param("second", id='flavor="same"')])
+def duplicate(session, flavor):
+    assert flavor == "second"
+    session.set_output("ambiguous")
 
 @nox.session
 def unrelated(session):
@@ -529,11 +536,11 @@ def no_export(session):
 
 @nox.session(
     python="3.12",
-    requires=["singleton", "matrix", "matrix-{python}", "matrix-{python}(b)",
-              "empty", "no_export"],
+    requires=["singleton", "matrix", "matrix-{python}", 'matrix-{python}( flavor = "b" )',
+              'duplicate( flavor = "same" )', "empty", "no_export"],
 )
 def consume(session):
-    assert session.required == {"singleton": "one", "matrix-3.12(b)": "qualified",
+    assert session.required == {"singleton": "one", 'matrix-3.12( flavor = "b" )': "qualified",
                                 "empty": ""}, session.required
     try:
         session.required["extra"] = "value"
@@ -831,9 +838,7 @@ def test_child_argv_minimal() -> None:
     assert "--" not in argv
 
 
-def test_child_argv_skips_fallback_backend() -> None:
-    # The "uv|virtualenv" fallback syntax is Noxfile-only and rejected on the
-    # command line, so it must not be forwarded to the child.
+def test_child_argv_forwards_fallback_backend() -> None:
     config = _options.options.namespace(
         noxfile="noxfile.py",
         default_venv_backend="uv|virtualenv",
@@ -848,8 +853,8 @@ def test_child_argv_skips_fallback_backend() -> None:
         _fake_runner(FakeSession("tests")),
         "r.json",
     )
-    assert "--default-venv-backend" not in argv
-    assert "--force-venv-backend" not in argv
+    assert argv[argv.index("--default-venv-backend") + 1] == "uv|virtualenv"
+    assert argv[argv.index("--force-venv-backend") + 1] == "uv|venv"
 
 
 def test_child_argv_pins_explicit_default_values() -> None:

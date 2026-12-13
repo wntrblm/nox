@@ -84,13 +84,15 @@ class Manifest:
                 self.add_session(session)
 
     def __contains__(self, needle: str | SessionRunner) -> bool:
-        return (
-            needle in self._queue
-            or needle in self._consumed
-            or any(
-                session.name == needle or needle in session.signatures
-                for session in itertools.chain(self._queue, self._consumed)
-            )
+        if needle in self._queue or needle in self._consumed:
+            return True
+        if not isinstance(needle, str):
+            return False
+        # A session is also named the way ``-s`` accepts it, not only by an
+        # exact signature.
+        return any(
+            _normalized_session_match(needle, session)
+            for session in itertools.chain(self._queue, self._consumed)
         )
 
     def __iter__(self) -> Manifest:
@@ -98,7 +100,7 @@ class Manifest:
 
     def __getitem__(self, key: str) -> SessionRunner:
         for session in itertools.chain(self._queue, self._consumed):
-            if session.name == key or key in session.signatures:
+            if _normalized_session_match(key, session):
                 return session
         raise KeyError(key)
 
@@ -134,7 +136,7 @@ class Manifest:
         seen: set[str] = set()
         ambiguous: set[str] = set()
         for session in self._all_sessions:
-            signatures = set(session.signatures)
+            signatures = {_normalize_arg(signature) for signature in session.signatures}
             ambiguous.update(seen & signatures)
             seen.update(signatures)
         return ambiguous
@@ -275,7 +277,10 @@ class Manifest:
             KeyError: If any depended-on sessions are not found.
             ~nox._resolver.CycleError: If a dependency cycle is encountered.
         """
-        sessions_by_id = self.all_sessions_by_signature
+        sessions_by_id = {
+            _normalize_arg(signature): session
+            for signature, session in self.all_sessions_by_signature.items()
+        }
 
         # For each session that was parametrized from a list of Pythons, create a fake
         # parent session that depends on it.
@@ -478,40 +483,44 @@ class Manifest:
     ) -> bool:
         """Enqueue the specified session in the queue.
 
-        If the session is already in the queue, or has been run already,
-        then this is a no-op.
+        A name selects sessions the same way ``nox --session`` does, so a
+        bare name of a parametrized session enqueues every parametrization.
+        Sessions that are already in the queue, or have run already, are
+        not added again.
 
         Args:
             session (Union[str, ~nox.session.Session]): The session to be
                 enqueued.
             posargs (Optional[List[str]]): If given, sets the positional
-                arguments *only* for the queued session. Otherwise, the
+                arguments *only* for the queued sessions. Otherwise, the
                 standard globally available positional arguments will be
                 used instead.
 
         Returns:
-            bool: Whether the session was added to the queue.
+            bool: Whether any session was added to the queue.
 
         Raises:
             ValueError: If the session was not found.
         """
-        # Sanity check: If this session is already in the queue, this is
-        # a no-op.
-        if session in self:
-            return False
+        matches = [
+            s
+            for s in self._all_sessions
+            if s == session
+            or (isinstance(session, str) and _normalized_session_match(session, s))
+        ]
+        if not matches:
+            msg = f"Session {session} not found."
+            raise ValueError(msg)
 
-        # Locate the session in the list of all sessions, and place it at
-        # the end of the queue.
-        for s in self._all_sessions:
-            if s == session or s.name == session or session in s.signatures:  # noqa: PLR1714
-                if posargs is not None:
-                    s.posargs = list(posargs)
-                self._queue.append(s)
-                return True
-
-        # The session was not found in the list of sessions.
-        msg = f"Session {session} not found."
-        raise ValueError(msg)
+        added = False
+        for s in matches:
+            if s in self._queue or s in self._consumed:
+                continue
+            if posargs is not None:
+                s.posargs = list(posargs)
+            self._queue.append(s)
+            added = True
+        return added
 
 
 class KeywordLocals(Mapping[str, bool]):
@@ -571,7 +580,7 @@ def _normalize_arg(arg: str) -> str:
         return arg
     try:
         return prefix.strip() + str(ast.dump(ast.parse(f"_{paren}{params}")))
-    except (TypeError, SyntaxError):
+    except (TypeError, SyntaxError, ValueError):
         return arg
 
 
