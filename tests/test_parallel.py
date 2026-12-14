@@ -24,6 +24,7 @@ import threading
 import time
 import types
 import typing
+from concurrent.futures import CancelledError
 from unittest import mock
 
 import pytest
@@ -939,6 +940,37 @@ def test_children_stop_all_terminates_running_children() -> None:
         children.stop_all()
         proc.wait(timeout=30)
     assert proc.returncode != 0
+
+
+def test_children_rejects_spawn_after_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    children = _parallel._Children()
+    popen = mock.MagicMock()
+    monkeypatch.setattr(_parallel.subprocess, "Popen", popen)
+
+    children.stop_all()
+
+    with pytest.raises(CancelledError), children.spawn(["nox"], None):
+        pytest.fail("a worker started a child after shutdown")
+    popen.assert_not_called()
+
+
+def test_children_tracks_process_until_context_exit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    children = _parallel._Children()
+    proc = mock.MagicMock()
+    proc.__enter__.return_value = proc
+    proc.__exit__.side_effect = lambda *_: children.stop_all()
+    stop_procs = mock.Mock()
+    monkeypatch.setattr(_parallel.subprocess, "Popen", mock.Mock(return_value=proc))
+    monkeypatch.setattr(_parallel, "_stop_procs", stop_procs)
+
+    with children.spawn(["nox"], None):
+        pass
+
+    stop_procs.assert_called_once_with([proc])
 
 
 def test_stop_procs_escalates_to_kill(monkeypatch: pytest.MonkeyPatch) -> None:
