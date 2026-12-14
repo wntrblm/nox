@@ -20,11 +20,13 @@ __lazy_modules__ = {
     "packaging.specifiers",
     "packaging.version",
     "pathlib",
+    "tokenize",
     "tomllib",
 }
 
 import re
 import sys
+import tokenize
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -108,8 +110,8 @@ def _load_toml_file(filepath: Path) -> dict[str, Any]:
 
 def _load_script_block(filepath: Path, *, missing_ok: bool) -> dict[str, Any]:
     name = "script"
-    # Decode like Python does, skipping a UTF-8 BOM that would hide a block on the first line.
-    script = filepath.read_text(encoding="utf-8-sig")
+    with tokenize.open(filepath) as f:
+        script = f.read()
     matches = [m for m in REGEX.finditer(script) if m.group("type") == name]
 
     if not matches:

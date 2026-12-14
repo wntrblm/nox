@@ -20,10 +20,12 @@ __lazy_modules__ = {
     "importlib",
     "packaging.specifiers",
     "packaging.version",
+    "tokenize",
 }
 
 import ast
 import contextlib
+import tokenize
 from importlib import metadata
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -71,8 +73,8 @@ def _parse_needs_version(source: str, filename: str = "<unknown>") -> str | None
 
 def _read_needs_version(filename: str) -> str | None:
     """Read ``nox.needs_version`` from the user's Noxfile."""
-    # Decode like Python does, skipping a UTF-8 BOM that ast.parse would reject.
-    with open(filename, encoding="utf-8-sig") as io:
+    # Match the decoding that importlib uses when it executes the Noxfile.
+    with tokenize.open(filename) as io:
         source = io.read()
 
     return _parse_needs_version(source, filename=filename)
