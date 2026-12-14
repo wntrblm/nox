@@ -75,7 +75,9 @@ def _dependency_args(lines: Iterable[str]) -> Iterable[str]:
             option_line = (
                 line.replace("\\", "\\\\") if sys.platform == "win32" else line
             )
-            yield from shlex.split(option_line)
+            # Older tox escapes spaces even inside a quoted file name. shlex
+            # leaves those backslashes in the resulting argument.
+            yield from (arg.replace(r"\ ", " ") for arg in shlex.split(option_line))
         else:
             # A PEP 508 requirement can contain spaces and quoted marker values.
             yield line

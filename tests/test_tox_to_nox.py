@@ -649,3 +649,15 @@ def test_dependency_file_paths_with_spaces(
         f"{constraint_flag!r}, 'dependency files/constraints.txt', "
         """'pytest; python_version >= "3.10"')"""
     ) in result
+
+
+@pytest.mark.parametrize("escape_space", [" ", r"\ "])
+def test_windows_dependency_file_paths(
+    monkeypatch: pytest.MonkeyPatch, escape_space: str
+) -> None:
+    monkeypatch.setattr(tox_to_nox.sys, "platform", "win32")
+    line = rf'-r "C:\dependency{escape_space}files\requirements.txt"'
+    assert list(tox_to_nox._dependency_args([line])) == [
+        "-r",
+        r"C:\dependency files\requirements.txt",
+    ]
