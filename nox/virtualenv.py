@@ -248,13 +248,16 @@ def _concrete_install_target(interpreter: str) -> str | None:
 
     Non-range specs (names, concrete versions, paths) are returned unchanged.
     For a PEP 440 range (``>=3.14``) the floor of the first lower-bound clause
-    is returned (``3.14``) so a concrete interpreter can be downloaded. Without
-    a lower bound, the highest version under the tightest upper bound that the
-    other clauses allow is used instead (``<3.12`` -> ``3.11``,
-    ``<3.14,!=3.13.*`` -> ``3.12``). A non-CPython implementation prefix is
-    preserved (``pypy>=3.10`` -> ``pypy3.10``) so the right flavor is installed,
-    and so is a free-threaded ``t`` suffix (``>=3.13t`` -> ``3.13t``). Ranges
-    with no usable bound (``!=3.12``, ``<4``, ``<3.12.``) return ``None``.
+    is returned (``3.14``) so a concrete interpreter can be downloaded. If the
+    other clauses exclude that whole minor version, the next minor they allow
+    is used instead (``>=3.11,!=3.11.*`` -> ``3.12``). Without a lower bound,
+    the highest version under the tightest upper bound that the other clauses
+    allow is used instead (``<3.12`` -> ``3.11``, ``<3.14,!=3.13.*`` ->
+    ``3.12``). A non-CPython implementation prefix is preserved
+    (``pypy>=3.10`` -> ``pypy3.10``) so the right flavor is installed, and so
+    is a free-threaded ``t`` suffix (``>=3.13t`` -> ``3.13t``). Ranges with no
+    usable bound (``!=3.12``, ``<4``, ``<3.12.``) or no usable version at all
+    (``>=3.12,<3.12``) return ``None``.
     """
     from python_discovery import PythonSpec  # noqa: PLC0415
 
@@ -270,21 +273,56 @@ def _concrete_install_target(interpreter: str) -> str | None:
     impl = spec.implementation
     prefix = impl if impl and impl != "cpython" else ""
     suffix = "t" if free_threaded else ""
-    for specifier in spec.version_specifier.specifiers:
-        if specifier.operator in {">=", "==", "~=", ">"}:
-            return f"{prefix}{specifier.version_str}{suffix}"
+    # Rebuild the set from its string form: the parsed specifiers drop the
+    # ".*" from a clause like "!=3.11.*", which would make it look like the
+    # exact exclusion "!=3.11" that a later patch release still satisfies.
+    try:
+        allowed = specifiers.SpecifierSet(str(spec.version_specifier))
+    except specifiers.InvalidSpecifier:  # pragma: no cover (python-discovery<1.6.6)
+        return None
+    clauses = [(s.operator, s.version) for s in allowed]
+    for operator, version_str in clauses:
+        if operator in {">=", "==", "~=", ">"}:
+            floor = version_str.removesuffix(".*")
+            release = version.Version(floor).release
+            if len(release) < 2:
+                return f"{prefix}{floor}{suffix}"
+            # Installers resolve "X.Y" to its latest patch release, so the
+            # floor minor is usable as long as some patch of it satisfies
+            # the whole set (">3.11" and "!=3.11" both leave 3.11 usable).
+            # A clause can exclude the whole minor ("!=3.11.*"), so step up
+            # through the minors until one clears the whole set. Stepping
+            # past every minor any clause mentions (plus one per clause for
+            # exclusions) means an upper bound rules the rest out.
+            clause_releases = [
+                version.Version(clause_version.removesuffix(".*")).release
+                for _, clause_version in clauses
+            ]
+            patches = {0, 1, 999}
+            for clause_release in clause_releases:
+                if len(clause_release) > 2:
+                    patches.update({clause_release[2], clause_release[2] + 1})
+            major, minor = release[:2]
+            top_minor = (
+                max(r[1] for r in clause_releases if len(r) > 1) + len(clauses) + 1
+            )
+            while not any(
+                allowed.contains(f"{major}.{minor}.{patch}", prereleases=True)
+                for patch in patches
+            ):
+                minor += 1
+                if minor > top_minor:
+                    return None
+            if minor == release[1]:
+                return f"{prefix}{floor}{suffix}"
+            return f"{prefix}{major}.{minor}{suffix}"
 
-    clauses = [(s.operator, s.version_str) for s in spec.version_specifier.specifiers]
     candidates = [
         candidate
         for op, ver in clauses
         if (candidate := _highest_under_upper_bound(op, ver)) is not None
     ]
     if not candidates:
-        return None
-    try:
-        allowed = specifiers.SpecifierSet(",".join(f"{op}{ver}" for op, ver in clauses))
-    except specifiers.InvalidSpecifier:  # pragma: no cover (python-discovery<1.6.6)
         return None
     # The tightest upper bound wins, but another clause (an "!=") can exclude
     # the pick, so step down through the minors until one clears the whole set.
