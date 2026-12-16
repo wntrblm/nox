@@ -14,9 +14,10 @@
 
 from __future__ import annotations
 
-__lazy_modules__ = {"functools"}
+__lazy_modules__ = {"functools", "itertools"}
 
 import functools
+import itertools
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
@@ -163,10 +164,9 @@ def parametrize_decorator(
     else:
         _arg_values_list = list(arg_values_list)
 
-    # Parameter sets without an id or tags get None.
     n_values = len(_arg_values_list)
-    ids_list: list[str | None] = list(ids or ())
-    tags_list: list[Sequence[str] | None] = list(tags or ())
+    ids_list = list(ids or ())
+    tags_list = list(tags or ())
 
     for name, entries in (("ids", ids_list), ("tags", tags_list)):
         if len(entries) > n_values:
@@ -175,12 +175,14 @@ def parametrize_decorator(
                 f"{n_values} parameter sets"
             )
             raise ValueError(msg)
-        entries.extend([None] * (n_values - len(entries)))
 
-    # Generate params for each item in the param_args_values list.
+    # Parameter sets without an id or tags get None.
     param_specs: list[Param] = []
     for param_arg_values, param_id, param_tags in zip(
-        _arg_values_list, ids_list, tags_list, strict=True
+        _arg_values_list,
+        itertools.chain(ids_list, itertools.repeat(None)),
+        itertools.chain(tags_list, itertools.repeat(None)),
+        strict=False,
     ):
         if isinstance(param_arg_values, Param):
             param_spec = param_arg_values.copy()
