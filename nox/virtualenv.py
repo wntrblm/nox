@@ -17,10 +17,10 @@ from __future__ import annotations
 __lazy_modules__ = {
     "contextlib",
     "json",
+    "nox",
     "nox.command",
     "nox.logger",
     "packaging",
-    "re",
     "shutil",
     "socket",
     "subprocess",
@@ -42,8 +42,8 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from packaging import specifiers, version
 
-import nox
 import nox.command
+from nox import _rattler
 from nox.logger import logger
 
 if TYPE_CHECKING:
@@ -70,6 +70,7 @@ __all__ = [
     "InterpreterNotFound",
     "PassthroughEnv",
     "ProcessEnv",
+    "RattlerEnv",
     "VirtualEnv",
     "find_uv",
     "get_virtualenv",
@@ -167,17 +168,38 @@ def _discover_interpreter(spec: str) -> PythonInfo | None:
     """
     from python_discovery import get_interpreter  # noqa: PLC0415
 
+    spec, free_threaded = _split_free_threaded(spec)
+    kwargs: dict[str, Any] = {}
+    if free_threaded:
+        kwargs["predicate"] = lambda info: info.free_threaded
+
     cache = _get_python_discovery_cache()
     if cache is None:
-        return get_interpreter(spec)
+        return get_interpreter(spec, **kwargs)
     try:
-        return get_interpreter(spec, cache=cache)
+        return get_interpreter(spec, cache=cache, **kwargs)
     except OSError:
         # The cache dir exists but isn't writable (e.g. a read-only home):
         # DiskCache touches the filesystem only lazily, so the failure surfaces
         # here. Degrade to uncached discovery instead of aborting resolution.
         logger.debug("python-discovery cache is not writable; discovering without it.")
-        return get_interpreter(spec)
+        return get_interpreter(spec, **kwargs)
+
+
+_RANGE_SPEC = re.compile(r"^[A-Za-z]*\s*[<>=!~]")
+_RANGE_FREE_THREADED = re.compile(r"(?<=\d)t(?=\s*(?:,|$))")
+
+
+def _split_free_threaded(spec: str) -> tuple[str, bool]:
+    """Strip the free-threaded ``t`` suffix from a range spec.
+
+    python-discovery reads a range like ``>=3.13t`` as a path, so the suffix is
+    removed (``>=3.13``) and returned as a flag for the caller to apply.
+    """
+    if not _RANGE_SPEC.match(spec):
+        return spec, False
+    stripped, count = _RANGE_FREE_THREADED.subn("", spec)
+    return stripped, count > 0
 
 
 @functools.cache
@@ -187,7 +209,11 @@ def _find_python(interpreter: str) -> str | None:
     Cached because discovery is pure (read-only) and would otherwise repeat for
     every session using the same spec.
     """
-    info = _discover_interpreter(interpreter)
+    try:
+        info = _discover_interpreter(interpreter)
+    except ValueError:
+        # python-discovery after 1.6.7 raises on a range it can't parse (``<3.12.``).
+        return None
     return info.executable if info is not None else None
 
 
@@ -207,7 +233,7 @@ def _highest_under_upper_bound(
         return None
     try:
         release = version.Version(version_str).release
-    except version.InvalidVersion:
+    except version.InvalidVersion:  # pragma: no cover (python-discovery<1.6.6)
         return None
     if len(release) < 2:
         return None
@@ -226,32 +252,29 @@ def _concrete_install_target(interpreter: str) -> str | None:
     a lower bound, the highest version under the tightest upper bound that the
     other clauses allow is used instead (``<3.12`` -> ``3.11``,
     ``<3.14,!=3.13.*`` -> ``3.12``). A non-CPython implementation prefix is
-    preserved (``pypy>=3.10`` -> ``pypy3.10``) so the right flavor is installed;
-    the version already carries any free-threaded ``t`` suffix. Ranges with no
-    usable bound (``!=3.12``, ``<4``) return ``None``.
+    preserved (``pypy>=3.10`` -> ``pypy3.10``) so the right flavor is installed,
+    and so is a free-threaded ``t`` suffix (``>=3.13t`` -> ``3.13t``). Ranges
+    with no usable bound (``!=3.12``, ``<4``, ``<3.12.``) return ``None``.
     """
     from python_discovery import PythonSpec  # noqa: PLC0415
 
-    spec = PythonSpec.from_string_spec(interpreter)
+    stripped, free_threaded = _split_free_threaded(interpreter)
+    try:
+        spec = PythonSpec.from_string_spec(stripped)
+    except ValueError:
+        # python-discovery after 1.6.7 raises on a range it can't parse (``<3.12.``).
+        return None
     if spec.version_specifier is None:
-        return interpreter
+        # 1.6.6 and 1.6.7 read a range they can't parse as a path instead.
+        return None if _RANGE_SPEC.match(interpreter) else interpreter
     impl = spec.implementation
     prefix = impl if impl and impl != "cpython" else ""
+    suffix = "t" if free_threaded else ""
     for specifier in spec.version_specifier.specifiers:
         if specifier.operator in {">=", "==", "~=", ">"}:
-            return f"{prefix}{specifier.version_str}"
+            return f"{prefix}{specifier.version_str}{suffix}"
 
-    # python-discovery's specifiers don't understand the free-threaded "t"
-    # suffix, so strip it up front and do the version arithmetic with packaging.
-    suffix = (
-        "t"
-        if any(s.version_str.endswith("t") for s in spec.version_specifier.specifiers)
-        else ""
-    )
-    clauses = [
-        (s.operator, s.version_str.removesuffix("t"))
-        for s in spec.version_specifier.specifiers
-    ]
+    clauses = [(s.operator, s.version_str) for s in spec.version_specifier.specifiers]
     candidates = [
         candidate
         for op, ver in clauses
@@ -261,7 +284,7 @@ def _concrete_install_target(interpreter: str) -> str | None:
         return None
     try:
         allowed = specifiers.SpecifierSet(",".join(f"{op}{ver}" for op, ver in clauses))
-    except specifiers.InvalidSpecifier:
+    except specifiers.InvalidSpecifier:  # pragma: no cover (python-discovery<1.6.6)
         return None
     # The tightest upper bound wins, but another clause (an "!=") can exclude
     # the pick, so step down through the minors until one clears the whole set.
@@ -394,6 +417,13 @@ def _uv_state() -> tuple[bool, str, version.Version]:
     return has_uv, uv, uv_ver
 
 
+def uvx_path(uv: str) -> str:
+    """Return the uvx path next to ``uv``, keeping a ``.exe`` suffix last."""
+    if uv[-4:].lower() == ".exe":
+        return f"{uv[:-4]}x{uv[-4:]}"
+    return f"{uv}x"
+
+
 def _optional_venvs() -> dict[str, bool]:
     """Read ``OPTIONAL_VENVS``, respecting monkeypatched values."""
     optional_venvs: dict[str, bool] = sys.modules[__name__].OPTIONAL_VENVS
@@ -414,6 +444,7 @@ def __getattr__(name: str) -> Any:
             "conda": shutil.which("conda") is not None,
             "mamba": shutil.which("mamba") is not None,
             "micromamba": shutil.which("micromamba") is not None,
+            "rattler": _rattler.is_available(),
             "uv": _uv_state()[0],
         }
     msg = f"module {__name__!r} has no attribute {name!r}"
@@ -576,6 +607,7 @@ class CondaEnv(ProcessEnv):
         reuse_existing (Optional[bool]): Flag indicating if the conda environment
             should be reused if it already exists at ``location``.
         conda_cmd (str): The name of the command, can be "conda" (default) or "mamba".
+        verbose (bool): Log the command that creates the environment.
     """
 
     is_sandboxed = True
@@ -593,6 +625,7 @@ class CondaEnv(ProcessEnv):
         reuse_existing: bool = False,
         venv_params: Sequence[str] = (),
         conda_cmd: str = "conda",
+        verbose: bool = False,
         **kwargs: Any,
     ) -> None:
         self.location_name = location
@@ -601,6 +634,7 @@ class CondaEnv(ProcessEnv):
         self.reuse_existing = reuse_existing
         self.venv_params = list(venv_params)
         self.conda_cmd = conda_cmd
+        self.verbose = verbose
         super().__init__(env={"CONDA_PREFIX": self.location, "VIRTUAL_ENV": None})
 
     def _clean_location(self) -> bool:
@@ -609,22 +643,16 @@ class CondaEnv(ProcessEnv):
         if os.path.exists(self.location):
             if self.reuse_existing and is_conda:
                 return False
-            if not is_conda:
-                shutil.rmtree(self.location, ignore_errors=True)
-            else:
-                cmd = [
-                    self.conda_cmd,
-                    "remove",
-                    "--yes",
-                    "--prefix",
-                    self.location,
-                    "--all",
-                ]
-                nox.command.run(cmd, silent=True, log=False)
+            if is_conda:
+                self._remove_env()
             # Make sure that location is clean
             shutil.rmtree(self.location, ignore_errors=True)
 
         return True
+
+    def _remove_env(self) -> None:
+        cmd = [self.conda_cmd, "remove", "--yes", "--prefix", self.location, "--all"]
+        nox.command.run(cmd, silent=True, log=False)
 
     @property
     def bin_paths(self) -> list[str]:
@@ -655,6 +683,14 @@ class CondaEnv(ProcessEnv):
 
             return False
 
+        python_dep = self._python_spec()
+        logger.info(
+            f"Creating {self.venv_backend} env in {self.location_name} with {python_dep}"
+        )
+        self._create_env(python_dep)
+        return True
+
+    def _create_env(self, python_dep: str) -> None:
         cmd = [self.conda_cmd, "create", "--yes", "--prefix", self.location]
         if self.conda_cmd == "micromamba" and not any(
             v.startswith(("--channel=", "-c")) or v == "--channel"
@@ -666,24 +702,20 @@ class CondaEnv(ProcessEnv):
         cmd.extend(self.venv_params)
 
         # Ensure the pip package is installed.
-        cmd.append("pip")
+        cmd.extend(["pip", python_dep])
+        nox.command.run(cmd, silent=True, log=self.verbose)
 
-        if self.interpreter:
-            # Conda understands PEP 440 range operators (e.g. ">=3.10,<4")
-            # directly; only a bare version needs "=".
-            spec = self.interpreter.replace(" ", "")
-            prefix = "" if spec[0] in "<>!~=" else "="
-            python_dep = f"python{prefix}{spec}"
-        else:
-            python_dep = "python"
-        cmd.append(python_dep)
+    def _python_spec(self) -> str:
+        """Conda spec for the requested interpreter.
 
-        logger.info(
-            f"Creating {self.conda_cmd} env in {self.location_name} with {python_dep}"
-        )
-        nox.command.run(cmd, silent=True, log=nox.options.verbose or False)
-
-        return True
+        Conda understands PEP 440 range operators (e.g. ">=3.10,<4") directly;
+        only a bare version needs "=".
+        """
+        if not self.interpreter:
+            return "python"
+        spec = self.interpreter.replace(" ", "")
+        prefix = "" if spec[0] in "<>!~=" else "="
+        return f"python{prefix}{spec}"
 
     @staticmethod
     def is_offline() -> bool:
@@ -707,6 +739,70 @@ class CondaEnv(ProcessEnv):
         return self.conda_cmd
 
 
+def _parse_conda_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Split conda-style args into channels and specs, expanding ``--file``.
+
+    Only ``-c``/``--channel`` and ``--file`` are accepted; any other option
+    raises ``ValueError``.
+    """
+    channels: list[str] = []
+    specs: list[str] = []
+    params = iter(args)
+    for param in params:
+        opt, _, value = param.partition("=")
+        if opt in {"-c", "--channel", "--file"} and not value:
+            value = next(params)
+        if opt in {"-c", "--channel"}:
+            channels.append(value)
+        elif opt == "--file":
+            specs.extend(_rattler.read_spec_file(value))
+        elif param.startswith("-"):
+            msg = f"The rattler backend does not support the {param!r} option."
+            raise ValueError(msg)
+        else:
+            specs.append(param)
+    return channels, specs
+
+
+class RattlerEnv(CondaEnv):
+    """Conda environment created in-process with py-rattler.
+
+    Needs the ``[rattler]`` extra. Only ``--channel``/``-c`` and package specs
+    are accepted in ``venv_params``; the channels default to ``conda-forge``.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        channels, self._extra_specs = _parse_conda_args(self.venv_params)
+        self.channels = channels or ["conda-forge"]
+
+    @property
+    def allowed_globals(self) -> tuple[str, ...]:
+        return ()
+
+    @property
+    def venv_backend(self) -> str:
+        return "rattler"
+
+    def _remove_env(self) -> None:
+        """Nothing to do: the caller removes the prefix."""
+
+    def _create_env(self, python_dep: str) -> None:
+        self.install("pip", python_dep, *self._extra_specs)
+
+    def install(
+        self, *args: str, channel: Sequence[str] = (), offline: bool = False
+    ) -> None:
+        """Install conda specs into the environment.
+
+        Accepts specs, ``--channel`` and ``--file <path>`` like ``conda
+        install``. Channels given here take priority over the environment's.
+        """
+        arg_channels, specs = _parse_conda_args(args)
+        channels = list(dict.fromkeys([*channel, *arg_channels, *self.channels]))
+        _rattler.sync(self.location, specs, channels, offline=offline)
+
+
 class VirtualEnv(ProcessEnv):
     """Virtualenv management class.
 
@@ -726,6 +822,7 @@ class VirtualEnv(ProcessEnv):
             If not specified, this will use the currently running Python.
         reuse_existing (Optional[bool]): Flag indicating if the virtual environment
             should be reused if it already exists at ``location``.
+        verbose (bool): Log the command that creates the environment.
     """
 
     is_sandboxed = True
@@ -734,7 +831,7 @@ class VirtualEnv(ProcessEnv):
     def allowed_globals(self) -> tuple[str, ...]:
         """uv/uvx are allowed, even if not in the environment."""
         _, uv, _ = _uv_state()
-        return (uv, f"{uv}x")
+        return (uv, uvx_path(uv))
 
     def __init__(
         self,
@@ -745,6 +842,7 @@ class VirtualEnv(ProcessEnv):
         reuse_existing: bool = False,
         venv_backend: str = "virtualenv",
         venv_params: Sequence[str] = (),
+        verbose: bool = False,
     ) -> None:
         # "pypy-" -> "pypy"
         if interpreter and interpreter.startswith("pypy-"):
@@ -758,6 +856,7 @@ class VirtualEnv(ProcessEnv):
         self._venv_backend = venv_backend
         self.venv_params = list(venv_params)
         self.download_python = download_python
+        self.verbose = verbose
         if venv_backend not in {"virtualenv", "venv", "uv"}:
             msg = f"venv_backend {venv_backend!r} not recognized"
             raise ValueError(msg)
@@ -1004,7 +1103,7 @@ class VirtualEnv(ProcessEnv):
             f"Creating virtual environment ({self.venv_backend}) using"
             f" {resolved_interpreter_name} in {self.location_name}"
         )
-        nox.command.run(cmd, silent=True, log=nox.options.verbose or False)
+        nox.command.run(cmd, silent=True, log=self.verbose)
 
         return True
 
@@ -1017,6 +1116,7 @@ ALL_VENVS: dict[str, Callable[..., ProcessEnv]] = {
     "conda": functools.partial(CondaEnv, conda_cmd="conda"),
     "mamba": functools.partial(CondaEnv, conda_cmd="mamba"),
     "micromamba": functools.partial(CondaEnv, conda_cmd="micromamba"),
+    "rattler": RattlerEnv,
     "virtualenv": functools.partial(VirtualEnv, venv_backend="virtualenv"),
     "venv": functools.partial(VirtualEnv, venv_backend="venv"),
     "uv": functools.partial(VirtualEnv, venv_backend="uv"),
@@ -1031,6 +1131,7 @@ def get_virtualenv(
     reuse_existing: bool,
     interpreter: Python = None,
     venv_params: Sequence[str] = (),
+    verbose: bool = False,
 ) -> ProcessEnv:
     # Support fallback backends
     for bk in backends:
@@ -1062,4 +1163,5 @@ def get_virtualenv(
         interpreter=interpreter,
         reuse_existing=reuse_existing,
         venv_params=venv_params,
+        verbose=verbose,
     )

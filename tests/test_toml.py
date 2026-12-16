@@ -52,6 +52,46 @@ def test_load_script_block(tmp_path: Path, example: str) -> None:
     assert toml["dependencies"] == ["requests<3", "rich"]
 
 
+def test_load_script_block_after_bom(tmp_path: Path) -> None:
+    filepath = tmp_path / "example.py"
+    filepath.write_text(
+        textwrap.dedent(
+            """\
+            # /// script
+            # dependencies = ["rich"]
+            # ///
+            import rich
+            """
+        ),
+        encoding="utf-8-sig",
+    )
+
+    toml = nox.project.load_toml(filepath)
+    assert toml["dependencies"] == ["rich"]
+
+
+def test_load_script_block_with_declared_encoding(tmp_path: Path) -> None:
+    path = tmp_path / "example.py"
+    path.write_text(
+        textwrap.dedent(
+            """\
+            #!/usr/bin/env python
+            # coding: latin-1
+            # /// script
+            # dependencies = ["rich"]
+            # description = "Café"
+            # ///
+            """
+        ),
+        encoding="latin-1",
+    )
+
+    assert nox.project.load_toml(path) == {
+        "dependencies": ["rich"],
+        "description": "Café",
+    }
+
+
 def test_load_no_script_block(tmp_path: Path) -> None:
     filepath = tmp_path / "example.py"
     filepath.write_text(
@@ -119,4 +159,25 @@ def test_load_missing_script_missing_ok(tmp_path: Path) -> None:
 def test_load_missing_script_default_raises(tmp_path: Path) -> None:
     filepath = tmp_path / "noxfile.py"
     with pytest.raises(FileNotFoundError):
+        nox.project.load_toml(filepath)
+
+
+def test_load_missing_toml_missing_ok(tmp_path: Path) -> None:
+    filepath = tmp_path / "pyproject.toml"
+    assert nox.project.load_toml(filepath, missing_ok=True) == {}
+
+
+@pytest.mark.parametrize("suffix", [".py", ".toml"])
+def test_load_unreadable_path_missing_ok(tmp_path: Path, suffix: str) -> None:
+    # The path exists but can not be read; ``missing_ok`` covers that too.
+    filepath = tmp_path / f"noxfile{suffix}"
+    filepath.mkdir()
+    assert nox.project.load_toml(filepath, missing_ok=True) == {}
+
+
+@pytest.mark.parametrize("suffix", [".py", ".toml"])
+def test_load_unreadable_path_default_raises(tmp_path: Path, suffix: str) -> None:
+    filepath = tmp_path / f"noxfile{suffix}"
+    filepath.mkdir()
+    with pytest.raises(OSError, match=filepath.name):
         nox.project.load_toml(filepath)

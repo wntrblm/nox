@@ -48,6 +48,7 @@ def test_session_decorator() -> None:
     assert "unit_tests" in answer
     assert answer["unit_tests"] is unit_tests
     assert unit_tests.python is None
+    assert unit_tests.__name__ == "unit_tests"
 
 
 def test_session_decorator_single_python() -> None:

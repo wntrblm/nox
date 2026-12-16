@@ -57,6 +57,9 @@ def _copy_func(src: T, name: str | None = None) -> T:
 class Func:
     """This is a function decorator that adds additional Nox-specific metadata."""
 
+    # Populated by functools.update_wrapper in __new__.
+    __name__: str
+
     def __new__(  # noqa: PYI034
         cls, func: Callable[..., Any], *args: Any, **kwargs: Any
     ) -> Func:

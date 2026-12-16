@@ -20,18 +20,22 @@ __lazy_modules__ = {
     "argparse",
     "configparser",
     "functools",
+    "keyword",
     "pathlib",
     "re",
     "shlex",
     "subprocess",
+    "unicodedata",
 }
 
 import argparse
 import functools
+import keyword
 import os
 import re
 import shlex
 import sys
+import unicodedata
 from configparser import ConfigParser
 from pathlib import Path
 from subprocess import check_output
@@ -120,10 +124,39 @@ def _split_command(command: str) -> list[str]:
 
 def fixname(envname: str) -> str:
     """
-    Replace dashes with underscores. Tox 4+ requires valid identifiers for
-    names already.
+    Turn a tox environment name, like ``py3.12-lint`` or ``3.12``, into a
+    valid Python identifier.
     """
-    return envname.replace("-", "_").replace("testenv:", "")
+    normalized = unicodedata.normalize("NFKC", envname.removeprefix("testenv:"))
+    name = "".join(char if f"_{char}".isidentifier() else "_" for char in normalized)
+    return f"_{name}" if not name.isidentifier() or keyword.iskeyword(name) else name
+
+
+def session_names(envnames: Iterable[str]) -> dict[str, str]:
+    """Assign unique function names without taking another environment's name."""
+    names = {envname: fixname(envname) for envname in envnames}
+    preferred_names = set(names.values())
+    used_names = {"nox"}
+    # Keep an environment's name when it is already a usable identifier.
+    ordered_envnames = sorted(
+        names,
+        key=lambda envname: (
+            envname.removeprefix("testenv:") != names[envname],
+            envname,
+        ),
+    )
+    for envname in ordered_envnames:
+        name = names[envname]
+        # Dunder names would replace module globals like ``__name__``.
+        if name in used_names or (name.startswith("__") and name.endswith("__")):
+            suffix = 2
+            while (candidate := f"{name}_{suffix}") in preferred_names or (
+                candidate in used_names
+            ):
+                suffix += 1
+            names[envname] = candidate
+        used_names.add(names[envname])
+    return names
 
 
 def write_output_to_file(output: str, filename: str) -> None:
@@ -141,8 +174,14 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    output = check_output(["tox", "config"], text=True, encoding="utf-8")  # noqa: S607
-    original_config = ConfigParser()
+    output = check_output(
+        ["tox", "config"],  # noqa: S607
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    # tox config already resolved its values; percent signs are literal here.
+    original_config = ConfigParser(interpolation=None)
     original_config.read_string(output)
     config: dict[str, dict[str, Any]] = {}
 
@@ -159,6 +198,12 @@ def main() -> None:
                 "PYTHONHASHSEED",
                 "PIP_DISABLE_PIP_VERSION_CHECK",
                 "PYTHONIOENCODING",
+                # Listed by tox 4.64.8+
+                "PIP_USER",
+                "TOX_ENV_DIR",
+                "TOX_ENV_NAME",
+                "TOX_WORK_DIR",
+                "VIRTUAL_ENV",
             }:
                 set_env[k] = v
 
@@ -181,6 +226,14 @@ def main() -> None:
             if section.get(option):
                 config[name][option] = section[option] != "False"
 
+        # tox 4 resolves skipsdist, no_package, "package =" and a project
+        # without pyproject.toml, setup.py or setup.cfg into "package".
+        match section:
+            case {"package": "skip"}:
+                config[name]["skip_install"] = True
+            case {"package": "editable" | "editable-legacy"}:
+                config[name]["use_develop"] = True
+
         if os.path.isabs(section["base_python"]) or re.match(
             r"py\d+", section["base_python"]
         ):
@@ -199,6 +252,6 @@ def main() -> None:
             else:
                 config[name]["change_dir"] = rel_to_cwd
 
-    output = _TEMPLATE.render(config=config, wrapjoin=wrapjoin, fixname=fixname)
+    output = _TEMPLATE.render(config=config, session_names=session_names(config))
 
     write_output_to_file(output, args.output)

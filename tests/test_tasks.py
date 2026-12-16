@@ -29,11 +29,12 @@ import pytest
 
 import nox
 import nox._decorators
+import nox.logger
 from nox import _options, sessions, tasks
 from nox.manifest import WARN_PYTHONS_IGNORED, Manifest
 
 if typing.TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable
     from types import ModuleType
 
 RESOURCES = os.path.join(os.path.dirname(__file__), "resources")
@@ -127,20 +128,6 @@ def test_load_nox_module_os_error(caplog: pytest.LogCaptureFixture) -> None:
         version_checker.side_effect = OSError
         assert tasks.load_nox_module(config) == 2
         assert f"Failed to load Noxfile {noxfile}" in caplog.text
-
-
-@pytest.fixture(autouse=True)
-def reset_needs_version() -> Generator[None, None, None]:
-    """Do not leak ``nox.needs_version`` between tests."""
-    try:
-        yield
-    finally:
-        nox.needs_version = None
-
-
-@pytest.fixture
-def reset_global_nox_options() -> None:
-    nox.options = _options.NoxfileOptions()
 
 
 def test_load_nox_module_needs_version_static(tmp_path: Path) -> None:
@@ -403,7 +390,6 @@ def test_filter_manifest_tags_not_found(
     assert "Tag selection caused no sessions to be selected." in caplog.text
 
 
-@pytest.mark.usefixtures("reset_global_nox_options")
 def test_merge_tags(generate_noxfile_options: Callable[..., str]) -> None:
     @nox.session(tags=["foobar"])
     def testing() -> None:
@@ -768,7 +754,8 @@ def test_run_manifest_abort_on_first_failure() -> None:
 
 def test_print_summary_one_result() -> None:
     results = [mock.sentinel.RESULT]
-    with mock.patch("nox.tasks.logger", autospec=True) as logger:
+    # Spec from the resolved object: python/cpython#153888 (lazy imports, 3.15.0)
+    with mock.patch("nox.tasks.logger", autospec=nox.logger.logger) as logger:
         answer = tasks.print_summary(results, _options.options.namespace())
         assert not logger.warning.called
         assert not logger.success.called
@@ -887,8 +874,40 @@ def test_create_report() -> None:
                 },
                 mock.ANY,
                 indent=2,
+                default=str,
             )
         open_.assert_called_once_with("/path/to/report", "w", encoding="utf-8")
+
+
+def test_create_report_unwritable_path(
+    caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    report = tmp_path / "missing" / "report.json"
+    config = _options.options.namespace(report=str(report))
+
+    assert tasks.create_report([], config) == 2
+    assert f"Failed to write JSON report to {report}" in caplog.text
+
+
+def test_create_report_path_args(tmp_path: Path) -> None:
+    report = tmp_path / "report.json"
+    config = _options.options.namespace(report=str(report))
+    results = [
+        sessions.Result(
+            session=typing.cast(
+                "sessions.SessionRunner",
+                argparse.Namespace(
+                    signatures=["foosig"],
+                    name="foo",
+                    func=argparse.Namespace(call_spec={"src": Path("docs")}),
+                ),
+            ),
+            status=sessions.Status.SUCCESS,
+        )
+    ]
+    tasks.create_report(results, config)
+    data = json.loads(report.read_text(encoding="utf-8"))
+    assert data["sessions"][0]["args"] == {"src": "docs"}
 
 
 def test_honor_usage_request_noop() -> None:
@@ -948,6 +967,31 @@ def test_honor_usage_request_skips_non_matching_sessions(
     assert return_value == 0
     out = capsys.readouterr().out
     assert "Second docstring" in out
+
+
+@pytest.mark.parametrize(
+    "name", ["tests(django='1.9')", 'tests(django="1.9")', "tests(django = '1.9')"]
+)
+def test_honor_usage_request_parametrized_spelling(
+    capsys: pytest.CaptureFixture[builtins.str], name: str
+) -> None:
+    # Spelled however --sessions accepts it.
+    config = _options.options.namespace(usage=[name])
+    manifest = mock.create_autospec(Manifest)
+    first = argparse.Namespace(
+        name="tests",
+        signatures=["tests(django='2.0')"],
+        full_description="Django 2.0",
+    )
+    second = argparse.Namespace(
+        name="tests",
+        signatures=["tests(django='1.9')"],
+        full_description="Django 1.9",
+    )
+    manifest._all_sessions = [first, second]
+    return_value = tasks.honor_usage_request(manifest, global_config=config)
+    assert return_value == 0
+    assert capsys.readouterr().out == "Django 1.9\n"
 
 
 def test_honor_usage_request_session_not_found() -> None:

@@ -19,6 +19,7 @@ __lazy_modules__ = {
     "hashlib",
     "humanize",
     "inspect",
+    "nox.command",
     "nox.logger",
     "nox.virtualenv",
     "pathlib",
@@ -28,8 +29,9 @@ __lazy_modules__ = {
 }
 
 import contextlib
-import datetime
+import datetime as dt
 import enum
+import functools
 import hashlib
 import inspect
 import os
@@ -52,6 +54,7 @@ from nox.virtualenv import (
     CondaEnv,
     PassthroughEnv,
     ProcessEnv,
+    RattlerEnv,
     VirtualEnv,
     get_virtualenv,
 )
@@ -78,7 +81,7 @@ if typing.TYPE_CHECKING:
     from nox.command import ExternalType
     from nox.manifest import Manifest
 
-__all__ = ["Result", "Session", "SessionRunner", "Status", "nox"]
+__all__ = ["EnvRunner", "Result", "Session", "SessionRunner", "Status", "nox"]
 
 
 def __dir__() -> list[str]:
@@ -197,7 +200,7 @@ class Session:
     @property
     def env_dir(self) -> pathlib.Path:
         """The path to the environment of this session."""
-        return pathlib.Path(self._runner.envdir)
+        return self._in_noxfile_dir(self._runner.envdir)
 
     @property
     def posargs(self) -> list[str]:
@@ -242,17 +245,26 @@ class Session:
 
     def create_tmp(self) -> str:
         """Create, and return, a temporary directory."""
-        tmpdir = os.path.join(self._runner.envdir, "tmp")
+        tmpdir = os.fspath(self._in_noxfile_dir(self._runner.envdir, "tmp"))
         os.makedirs(tmpdir, exist_ok=True)
-        self.env["TMPDIR"] = os.path.abspath(tmpdir)
+        self.env["TMPDIR"] = tmpdir
         return tmpdir
 
     @property
     def cache_dir(self) -> pathlib.Path:
         """Create and return a 'shared cache' directory to be used across sessions."""
-        path = pathlib.Path(self._runner.global_config.envdir).joinpath(".cache")
+        path = self._in_noxfile_dir(self._runner.global_config.envdir, ".cache")
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    def _in_noxfile_dir(self, *parts: str | os.PathLike[str]) -> pathlib.Path:
+        """Resolve a path the way it was resolved when the session started.
+
+        A relative ``--envdir`` (``.nox`` by default) lives in the session's
+        start directory, so anchor to it to keep these paths right after
+        :meth:`chdir`.
+        """
+        return pathlib.Path(self._runner.start_dir, *parts)
 
     @property
     def interactive(self) -> bool:
@@ -287,7 +299,8 @@ class Session:
         Install dependencies and run a Python script.
         """
         deps = nox.project.load_toml(script).get("dependencies", [])
-        self.install(*deps)
+        if deps:
+            self.install(*deps)
 
         return self.run(
             "python",
@@ -678,7 +691,7 @@ class Session:
             ):
                 args = (nox.virtualenv.UV, *args[1:])
             elif args[0] == "uvx" and shutil.which("uvx", path=self.bin) is None:
-                args = (f"{nox.virtualenv.UV}x", *args[1:])
+                args = (nox.virtualenv.uvx_path(nox.virtualenv.UV), *args[1:])
 
         # Combine the env argument with our virtualenv's env vars.
         env = self.virtualenv._get_env(env or {}, include_outer_env=include_outer_env)
@@ -758,6 +771,10 @@ class Session:
         set default channels, and default channels vary for conda. Note that
         "defaults" is also not permissively licensed like "conda-forge" is.
 
+        The ``rattler`` backend runs in-process and accepts specs,
+        ``--channel`` and ``--file`` only; other ``conda install`` options
+        raise ``ValueError``.
+
         Additional keyword args are the same as for :meth:`run`.
 
         .. _conda install:
@@ -786,19 +803,25 @@ class Session:
         if silent is None:
             silent = not self._runner.global_config.verbose
 
-        extraopts: list[str] = []
-        if auto_offline and venv.is_offline():
+        offline = auto_offline and venv.is_offline()
+        if offline:
             logger.warning(
                 "Automatically setting the `--offline` flag as conda repo seems"
                 " unreachable."
             )
-            extraopts.append("--offline")
+        channels = [channel] if isinstance(channel, str) else list(channel)
+        channels = [c for c in channels if c]
 
-        if channel:
-            if isinstance(channel, str):
-                extraopts.append(f"--channel={channel}")
-            else:
-                extraopts += [f"--channel={c}" for c in channel]
+        if isinstance(venv, RattlerEnv):
+            if log:
+                logger.info(f"rattler install {' '.join(args)}")
+            venv.install(*args, channel=channels, offline=offline)
+            return
+
+        extraopts: list[str] = []
+        if offline:
+            extraopts.append("--offline")
+        extraopts += [f"--channel={c}" for c in channels]
 
         self._run(
             venv.conda_cmd,
@@ -942,9 +965,12 @@ class Session:
         Args:
             target (str): The session name to notify, as used for ``nox -s``.
                 Passing the decorated function object is not currently
-                supported.
+                supported. For a session without a custom name, you can
+                pass the decorated function's ``__name__`` instead.
+                A bare name of a parametrized session queues every
+                parametrization, the same as ``nox -s``.
             posargs (Optional[Iterable[str]]): If given, sets the positional
-                arguments *only* for the queued session. Otherwise, the
+                arguments *only* for the queued sessions. Otherwise, the
                 standard globally available positional arguments will be
                 used instead.
 
@@ -1053,6 +1079,62 @@ def resolve_reuse_existing_venv(global_config: NoxConfig, func: Func) -> bool:
     )
 
 
+class EnvRunner:
+    """Owns one virtualenv and creates it for the session that runs in it.
+
+    Args:
+        name: The name of the virtualenv, used for its directory.
+        func: Supplies the interpreter and virtualenv settings.
+        global_config: The global configuration.
+    """
+
+    def __init__(self, name: str, func: Func, global_config: NoxConfig) -> None:
+        self.name = name
+        self.func = func
+        self.global_config = global_config
+        self.venv: ProcessEnv | None = None
+        self._ensured = False
+
+    @property
+    def envdir(self) -> str:
+        return _normalize_path(os.fspath(self.global_config.envdir), self.name)
+
+    @property
+    def ensured(self) -> bool:
+        return self._ensured
+
+    def ensure(self) -> None:
+        """Create the virtualenv if this runner hasn't already done so."""
+        if self._ensured:
+            return
+        self._create_venv()
+        self._ensured = True
+
+    def _create_venv(self) -> None:
+        self.venv = get_virtualenv(
+            *resolve_venv_backends(self.global_config, self.func),
+            download_python=resolve_download_python(self.global_config, self.func),
+            envdir=self.envdir,
+            reuse_existing=self.reuse_existing_venv(),
+            interpreter=self.func.python,
+            venv_params=self.func.venv_params,
+            verbose=self.global_config.verbose,
+        )
+
+        self.venv.create()
+
+    def reuse_existing_venv(self) -> bool:
+        """
+        Determines whether to reuse an existing virtual environment.
+
+        See :func:`resolve_reuse_existing_venv` for the decision matrix.
+
+        Returns:
+            bool: True if the existing virtual environment should be reused, False otherwise.
+        """
+        return resolve_reuse_existing_venv(self.global_config, self.func)
+
+
 class SessionRunner:
     def __init__(
         self,
@@ -1069,8 +1151,8 @@ class SessionRunner:
         self.func = func
         self.global_config = global_config
         self.manifest = manifest
-        self.venv: ProcessEnv | None = None
-        self.posargs: list[str] = global_config.posargs[:]
+        self.env_runner = EnvRunner(self.friendly_name, func, global_config)
+        self.posargs: list[str] = list(global_config.posargs)
         self.result: Result | None = None
         self.multi = multi
 
@@ -1081,6 +1163,14 @@ class SessionRunner:
         return (
             f"<{self.__class__.__name__} {self.name}: {self.signatures!r} {self.multi}>"
         )
+
+    @functools.cached_property
+    def start_dir(self) -> str:
+        """The directory the session runs in, the Noxfile's directory.
+
+        Cached so a relative Noxfile path keeps its meaning after a chdir.
+        """
+        return os.path.realpath(os.path.dirname(self.global_config.noxfile))
 
     @property
     def description(self) -> str | None:
@@ -1109,8 +1199,16 @@ class SessionRunner:
         return self.func.tags
 
     @property
+    def venv(self) -> ProcessEnv | None:
+        return self.env_runner.venv
+
+    @venv.setter
+    def venv(self, value: ProcessEnv | None) -> None:
+        self.env_runner.venv = value
+
+    @property
     def envdir(self) -> str:
-        return _normalize_path(os.fspath(self.global_config.envdir), self.friendly_name)
+        return self.env_runner.envdir
 
     def get_direct_dependencies(
         self, sessions_by_id: Mapping[str, SessionRunner] | None = None
@@ -1119,7 +1217,7 @@ class SessionRunner:
 
         Args:
             sessions_by_id (Mapping[str, ~nox.sessions.SessionRunner] | None): An
-                optional mapping from both dependency signatures and names to
+                optional mapping from both normalized dependency signatures and names to
                 corresponding ``SessionRunner``s. If this is not provided,
                 ``self.manifest.all_sessions_by_signature`` will be used to find the
                 sessions corresponding to signatures in ``self.func.requires``, and
@@ -1133,45 +1231,39 @@ class SessionRunner:
         Raises:
             KeyError: If a dependency's session could not be found.
         """
+        from nox.manifest import _normalize_arg  # noqa: PLC0415
+
+        requirement = ""
         try:
             if sessions_by_id is None:
-                sessions_by_signature = self.manifest.all_sessions_by_signature
+                sessions_by_signature = {
+                    _normalize_arg(signature): session
+                    for signature, session in (
+                        self.manifest.all_sessions_by_signature.items()
+                    )
+                }
                 parametrized_sessions_by_name = (
                     self.manifest.parametrized_sessions_by_name
                 )
                 for requirement in self.func.requires:
-                    if requirement in sessions_by_signature:
-                        yield sessions_by_signature[requirement]
+                    key = _normalize_arg(requirement)
+                    if key in sessions_by_signature:
+                        yield sessions_by_signature[key]
                     else:
-                        yield from parametrized_sessions_by_name[requirement]
+                        yield from parametrized_sessions_by_name[key]
             else:
-                yield from map(sessions_by_id.__getitem__, self.func.requires)
+                for requirement in self.func.requires:
+                    yield sessions_by_id[_normalize_arg(requirement)]
         except KeyError as exc:
-            msg = f"Session not found: {exc.args[0]}"
+            msg = f"Session not found: {requirement}"
             raise KeyError(msg) from exc
 
     def _create_venv(self) -> None:
-        self.venv = get_virtualenv(
-            *resolve_venv_backends(self.global_config, self.func),
-            download_python=resolve_download_python(self.global_config, self.func),
-            envdir=self.envdir,
-            reuse_existing=self.reuse_existing_venv(),
-            interpreter=self.func.python,
-            venv_params=self.func.venv_params,
-        )
-
-        self.venv.create()
+        self.env_runner.ensure()
 
     def reuse_existing_venv(self) -> bool:
-        """
-        Determines whether to reuse an existing virtual environment.
-
-        See :func:`resolve_reuse_existing_venv` for the decision matrix.
-
-        Returns:
-            bool: True if the existing virtual environment should be reused, False otherwise.
-        """
-        return resolve_reuse_existing_venv(self.global_config, self.func)
+        """See :meth:`EnvRunner.reuse_existing_venv`."""
+        return self.env_runner.reuse_existing_venv()
 
     def execute(self) -> Result:
         logger.session_info(f"Running session {self.friendly_name}")
@@ -1186,9 +1278,11 @@ class SessionRunner:
 
         start = time.perf_counter()
         try:
-            cwd = os.path.realpath(os.path.dirname(self.global_config.noxfile))
-
-            with _chdir(cwd):
+            with _chdir(self.start_dir):
+                if self.env_runner.ensured:
+                    self.env_runner = EnvRunner(
+                        self.friendly_name, self.func, self.global_config
+                    )
                 self._create_venv()
                 session = Session(self)
                 session.env["NOX_CURRENT_SESSION"] = session.name
@@ -1253,7 +1347,7 @@ class SessionRunner:
 
 
 def _duration_str(seconds: float, text: str) -> str:
-    time_str = humanize.naturaldelta(datetime.timedelta(seconds=seconds))
+    time_str = humanize.naturaldelta(dt.timedelta(seconds=seconds))
 
     # Might be "a moment" if short, return empty string in that case
     if time_str == "a moment":

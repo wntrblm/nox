@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 from typing import TYPE_CHECKING, Any, Literal
 
 import attrs
@@ -64,6 +65,42 @@ av_opt_list_str: Validator = av.optional(
 )
 av_opt_bool: Validator = av.optional(av.instance_of(bool))
 av_bool: Validator = av.instance_of(bool)
+
+
+def check_venv_backend(value: str) -> str:
+    """Check a backend name or a ``|``-separated fallback chain of backends.
+
+    Used for command-line, environment, and Noxfile values.
+
+    Raises:
+        ValueError: If any name in the chain is not a known backend.
+    """
+    if any(name not in ALL_VENVS for name in value.split("|")):
+        msg = (
+            f"invalid venv backend {value!r} (expected one of"
+            f" {', '.join(ALL_VENVS)}, or a '|'-separated chain of them)"
+        )
+        raise ValueError(msg)
+    return value
+
+
+def _venv_backend_validator(
+    instance: Any, attribute: attrs.Attribute[Any], value: Any
+) -> None:
+    av_str(instance, attribute, value)
+    check_venv_backend(value)
+
+
+def _venv_backend_arg(value: str) -> str:
+    """``argparse`` type for venv backends that reports errors nicely."""
+    try:
+        return check_venv_backend(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+_VENV_BACKEND_ARGPARSE = {"type": _venv_backend_arg, "metavar": "BACKEND"}
+
 
 GROUPS: dict[str, tuple[str, str]] = {
     "general": (
@@ -114,13 +151,16 @@ def _forcecolor_default() -> bool:
 def parse_parallel(value: str | int) -> int:
     """Resolve a ``--parallel`` value to a positive integer.
 
-    Accepts a positive integer (or its string form) or ``"auto"`` (the CPU
-    count). Used for command-line, ``NOX_PARALLEL``, and Noxfile-set values.
+    Accepts a positive integer (or its string form) or ``"auto"`` (the CPUs
+    available to this process). Used for command-line, ``NOX_PARALLEL``, and
+    Noxfile-set values.
 
     Raises:
         ValueError: If the value is not ``"auto"`` or a positive integer.
     """
     if isinstance(value, str) and value.strip().lower() == "auto":
+        if sys.version_info >= (3, 13):
+            return os.process_cpu_count() or 1
         return os.cpu_count() or 1
     try:
         jobs = int(value)
@@ -182,16 +222,18 @@ class NoxfileOptions(_option_set.OptionsBase):
     )
     default_venv_backend: str = attrs.field(
         default="virtualenv",
-        validator=av_str,
+        validator=_venv_backend_validator,
         metadata=opt(
             "-db",
             "--default-venv-backend",
             group="environment",
             env_var="NOX_DEFAULT_VENV_BACKEND",
-            argparse_kwargs={"choices": list(ALL_VENVS)},
+            completer=_completers.venv_backend_completer,
+            argparse_kwargs=_VENV_BACKEND_ARGPARSE,
             help=(
                 "Virtual environment backend to use by default for Nox sessions, this is"
-                f" ``'virtualenv'`` by default but any of ``{list(ALL_VENVS)!r}`` are accepted."
+                f" ``'virtualenv'`` by default but any of ``{list(ALL_VENVS)!r}`` are accepted,"
+                " or a ``|``-separated fallback chain such as ``'uv|virtualenv'``."
             ),
         ),
     )
@@ -246,12 +288,13 @@ class NoxfileOptions(_option_set.OptionsBase):
     )
     force_venv_backend: str | None = attrs.field(
         default=None,
-        validator=av_opt_str,
+        validator=av.optional(_venv_backend_validator),
         metadata=opt(
             "-fb",
             "--force-venv-backend",
             group="environment",
-            argparse_kwargs={"choices": list(ALL_VENVS)},
+            completer=_completers.venv_backend_completer,
+            argparse_kwargs=_VENV_BACKEND_ARGPARSE,
             help=(
                 "Virtual environment backend to force-use for all Nox sessions in this run,"
                 " overriding any other venv backend declared in the Noxfile and ignoring"
@@ -282,8 +325,8 @@ class NoxfileOptions(_option_set.OptionsBase):
             argparse_kwargs={"type": _parallel_arg, "metavar": "N"},
             help=(
                 "Run independent sessions in parallel, each in its own subprocess."
-                " Pass a positive integer or ``'auto'`` (one per CPU). Only"
-                " sessions that allow parallel execution (``allow_parallel=True``"
+                " Pass a positive integer or ``'auto'`` (one per available CPU)."
+                " Only sessions that allow parallel execution (``allow_parallel=True``"
                 " or ``--allow-parallel``) run concurrently; other sessions run"
                 " one at a time. Sessions are ordered by their ``requires=``"
                 " dependencies; their output is buffered and printed as each"
@@ -292,7 +335,7 @@ class NoxfileOptions(_option_set.OptionsBase):
             ),
         ),
     )
-    pythons: list[str] | None = attrs.field(
+    pythons: list[str] | tuple[str, ...] | None = attrs.field(
         default=None,
         validator=av_opt_list_str,
         metadata=opt(
@@ -342,7 +385,7 @@ class NoxfileOptions(_option_set.OptionsBase):
             ),
         ),
     )
-    sessions: list[str] | None = attrs.field(
+    sessions: list[str] | tuple[str, ...] | None = attrs.field(
         default=None,
         validator=av_opt_list_str,
         metadata=opt(
@@ -371,7 +414,7 @@ class NoxfileOptions(_option_set.OptionsBase):
             help="Stop after the first error.",
         ),
     )
-    tags: list[str] | None = attrs.field(
+    tags: list[str] | tuple[str, ...] | None = attrs.field(
         default=None,
         validator=av_opt_list_str,
         metadata=opt(
@@ -442,7 +485,7 @@ class NoxConfig(NoxfileOptions):
             help="Location of the Python file containing Nox sessions.",
         ),
     )
-    posargs: list[str] = attrs.field(
+    posargs: list[str] | tuple[str, ...] = attrs.field(
         factory=list,
         metadata=opt(
             group="general",
@@ -462,7 +505,7 @@ class NoxConfig(NoxfileOptions):
             help="List all available sessions and exit.",
         ),
     )
-    usage: list[str] | None = attrs.field(
+    usage: list[str] | tuple[str, ...] | None = attrs.field(
         default=None,
         metadata=opt(
             "--usage",
@@ -481,7 +524,7 @@ class NoxConfig(NoxfileOptions):
             help="JSON output formatting. Requires list-sessions currently.",
         ),
     )
-    extra_pythons: list[str] | None = attrs.field(
+    extra_pythons: list[str] | tuple[str, ...] | None = attrs.field(
         default=None,
         metadata=opt(
             "--extra-pythons",
@@ -495,7 +538,7 @@ class NoxConfig(NoxfileOptions):
             ),
         ),
     )
-    force_pythons: list[str] | None = attrs.field(
+    force_pythons: list[str] | tuple[str, ...] | None = attrs.field(
         default=None,
         metadata=opt(
             "-P",

@@ -16,16 +16,17 @@ from __future__ import annotations
 
 __lazy_modules__ = {
     "dependency_groups",
-    "packaging",
     "packaging.requirements",
     "packaging.specifiers",
     "packaging.version",
     "pathlib",
+    "tokenize",
     "tomllib",
 }
 
 import re
 import sys
+import tokenize
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -69,8 +70,9 @@ def load_toml(
     ``.py`` extension / no extension to be considered a script. Other file
     extensions are not valid in this function. The default is ``"pyproject.toml"``.
 
-    If ``missing_ok``, this will return an empty dict if a script block was not
-    found, otherwise it will raise a error.
+    If ``missing_ok``, this will return an empty dict if the file can not be
+    read (for example it does not exist) or a script block was not found,
+    otherwise it will raise an error.
 
     Example:
 
@@ -82,14 +84,23 @@ def load_toml(
             session.install(*myscript_options["dependencies"])
     """
     filepath = Path(filename)
-    match filepath.suffix:
-        case ".toml":
-            return _load_toml_file(filepath)
-        case ".py" | "":
-            return _load_script_block(filepath, missing_ok=missing_ok)
-        case suffix:
-            msg = f"Extension must be .py or .toml, got {suffix}"
-            raise ValueError(msg)
+    try:
+        match filepath.suffix:
+            case ".toml":
+                return _load_toml_file(filepath)
+            case ".py" | "":
+                return _load_script_block(filepath, missing_ok=missing_ok)
+            case suffix:
+                msg = f"Extension must be .py or .toml, got {suffix}"
+                raise ValueError(msg)
+    except OSError:
+        # A path that exists but can not be read (a directory, or a file
+        # without read permission) is as unusable as an absent one, so
+        # ``missing_ok`` has to cover it too - otherwise the caller gets a
+        # traceback instead of an absent file.
+        if missing_ok:
+            return {}
+        raise
 
 
 def _load_toml_file(filepath: Path) -> dict[str, Any]:
@@ -99,12 +110,8 @@ def _load_toml_file(filepath: Path) -> dict[str, Any]:
 
 def _load_script_block(filepath: Path, *, missing_ok: bool) -> dict[str, Any]:
     name = "script"
-    try:
-        script = filepath.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        if missing_ok:
-            return {}
-        raise
+    with tokenize.open(filepath) as f:
+        script = f.read()
     matches = [m for m in REGEX.finditer(script) if m.group("type") == name]
 
     if not matches:
@@ -124,17 +131,30 @@ def _load_script_block(filepath: Path, *, missing_ok: bool) -> dict[str, Any]:
 
 
 def python_versions(
-    pyproject: dict[str, Any], *, max_version: str | None = None, sort: bool = True
+    pyproject: dict[str, Any],
+    *,
+    max_version: str | None = None,
+    sort: bool = True,
+    free_threaded: bool | None = None,
 ) -> list[str]:
     """
     Read a list of supported Python versions. Without ``max_version``, this
     will read the trove classifiers (recommended). With a ``max_version``, it
     will read the requires-python setting for a lower bound, and will use the
     value of ``max_version`` as the upper bound. (Reminder: you should never
-    set an upper bound in ``requires-python``).
+    set an upper bound in ``requires-python``). A minor version that
+    ``requires-python`` excludes with a wildcard, like ``!=3.9.*``, is left
+    out. ``max_version`` must be a Python 3 version; a micro or pre-release
+    part (like ``"3.14rc1"``) is ignored.
 
     Classifier-derived versions are sorted by default. Set ``sort=False`` to
     preserve classifier order.
+
+    If the project has a ``Programming Language :: Python :: Free Threading``
+    classifier, free-threaded versions (like ``"3.14t"``) are appended for
+    every version from 3.14 on. 3.13t is not included, as it was experimental.
+    A ``max_version`` with a ``t`` suffix (like ``"3.15t"``) also turns this
+    on. Set ``free_threaded`` to force this on or off.
 
     Example:
 
@@ -148,38 +168,102 @@ def python_versions(
         # Or from requires-python
         PYTHON_VERSIONS = nox.project.python_versions(PYPROJECT, max_version="3.13")
     """
+    classifiers = pyproject.get("project", {}).get("classifiers", [])
+    max_release, max_version_free_threaded = (
+        _parse_max_version(max_version) if max_version is not None else ((), False)
+    )
+    if free_threaded is None:
+        free_threaded = max_version_free_threaded or any(
+            c.startswith("Programming Language :: Python :: Free Threading")
+            for c in classifiers
+        )
+
     if max_version is None:
         # Classifiers are a list of every Python version
         from_classifiers = [
             c.split()[-1]
-            for c in pyproject.get("project", {}).get("classifiers", [])
+            for c in classifiers
             if c.startswith("Programming Language :: Python :: 3.")
         ]
-        if from_classifiers:
-            if sort:
-                return sorted(from_classifiers, key=packaging.version.Version)
-            return from_classifiers
-        msg = 'No Python version classifiers found in "project.classifiers"'
-        raise ValueError(msg)
+        if not from_classifiers:
+            msg = 'No Python version classifiers found in "project.classifiers"'
+            raise ValueError(msg)
+        if sort:
+            from_classifiers = sorted(from_classifiers, key=packaging.version.Version)
+        return _with_free_threaded(from_classifiers, free_threaded=free_threaded)
 
     requires_python_str = pyproject.get("project", {}).get("requires-python", "")
     if not requires_python_str:
         msg = 'No "project.requires-python" value set'
         raise ValueError(msg)
 
+    specifiers = packaging.specifiers.SpecifierSet(requires_python_str)
     lower_bounds = [
-        int(spec.version.split(".")[1]) if "." in spec.version else 0
-        for spec in packaging.specifiers.SpecifierSet(requires_python_str)
+        packaging.version.Version(spec.version).release[:2]
+        for spec in specifiers
         if spec.operator in {">", ">=", "~="}
+    ]
+    # A wildcard exclusion such as ``!=3.9.*`` rules out a whole minor
+    # version. Narrower ones (``!=3.9.1``, ``!=3.9.0.*``) do not.
+    exclusions = [
+        spec
+        for spec in specifiers
+        if spec.operator == "!="
+        and spec.version.endswith(".*")
+        and len(packaging.version.Version(spec.version[:-2]).release) <= 2
     ]
     if not lower_bounds:
         msg = 'No minimum version found in "project.requires-python"'
         raise ValueError(msg)
-    min_minor_version = max(lower_bounds)
+    min_version = max(lower_bounds)
 
-    max_minor_version = int(max_version.split(".")[1]) if "." in max_version else 0
+    major, max_minor_version = (*max_release, 0)[:2]
+    if major != 3:
+        msg = f"max_version must be a Python 3 version, got {max_version!r}"
+        raise ValueError(msg)
+    if max_version_free_threaded and max_minor_version < 14:
+        msg = f"A free-threaded max_version must be 3.14 or newer, got {max_version!r}"
+        raise ValueError(msg)
 
-    return [f"3.{v}" for v in range(min_minor_version, max_minor_version + 1)]
+    versions = [
+        f"3.{m}"
+        for m in range(max_minor_version + 1)
+        if (3, m) >= min_version
+        and all(spec.contains(f"3.{m}", prereleases=True) for spec in exclusions)
+    ]
+    if not versions:
+        msg = f'"project.requires-python" excludes every version up to {max_version}'
+        raise ValueError(msg)
+    return _with_free_threaded(versions, free_threaded=free_threaded)
+
+
+def _parse_max_version(max_version: str) -> tuple[tuple[int, ...], bool]:
+    """
+    Return the release tuple and whether it has a free-threaded ``t`` suffix.
+    The full value is parsed first, so a local label like ``+git`` keeps its
+    ``t``.
+    """
+    try:
+        return packaging.version.Version(max_version).release, False
+    except packaging.version.InvalidVersion:
+        pass
+    if max_version.endswith("t"):
+        try:
+            return packaging.version.Version(max_version[:-1]).release, True
+        except packaging.version.InvalidVersion:
+            pass
+    msg = f"Invalid max_version {max_version!r}"
+    raise ValueError(msg)
+
+
+def _with_free_threaded(versions: list[str], *, free_threaded: bool) -> list[str]:
+    if not free_threaded:
+        return versions
+    return versions + [
+        f"{v}t"
+        for v in versions
+        if packaging.version.Version(v) >= packaging.version.Version("3.14")
+    ]
 
 
 def dependency_groups(pyproject: dict[str, Any], *groups: str) -> tuple[str, ...]:

@@ -166,7 +166,8 @@ def _analyze_type(tp: Any) -> tuple[str, tuple[Any, ...] | None]:
     origin = typing.get_origin(tp)
     if origin in {typing.Union, types.UnionType}:
         non_none = [a for a in typing.get_args(tp) if a is not type(None)]
-        if len(non_none) == 1:
+        kinds = {_analyze_type(a)[0] for a in non_none}
+        if len(kinds) == 1:
             return _analyze_type(non_none[0])
         return ("value", None)
     if origin is Literal:
@@ -208,11 +209,6 @@ def to_argv(config: OptionsBase) -> list[str]:
             and value == getattr(defaults, field.name)
         ):
             continue
-        choices = option.argparse_kwargs.get("choices")
-        if choices is not None and value not in choices:
-            # Values the CLI grammar can't express (e.g. the noxfile-only
-            # "uv|virtualenv" fallback syntax); the child re-derives them.
-            continue
         if option.negative_flags:
             argv.append(option.flags[-1] if value else option.negative_flags[-1])
             continue
@@ -221,7 +217,11 @@ def to_argv(config: OptionsBase) -> list[str]:
             if value:
                 argv.append(flag)
         elif isinstance(value, (list, tuple)):
-            if value:
+            if (
+                value
+                or config.provenance(field.name) is not Source.DEFAULT
+                or value != getattr(defaults, field.name)
+            ):
                 argv += [flag, *(str(v) for v in value)]
         elif value is not None:
             argv += [flag, str(value)]

@@ -197,6 +197,51 @@ class TestSession:
             assert cache_dir == Path(runner.global_config.envdir).joinpath(".cache")
             assert cache_dir.is_dir()
 
+    def test_envdir_paths_after_chdir(self, tmp_path: Path) -> None:
+        session, runner = self.make_session_and_runner()
+        runner.global_config.noxfile = str(tmp_path / "noxfile.py")
+        runner.global_config.envdir = ".nox"
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        envdir = tmp_path.resolve() / ".nox"
+
+        with session.chdir(docs):
+            assert session.env_dir == envdir / "test"
+            assert session.cache_dir == envdir / ".cache"
+            assert session.create_tmp() == os.fspath(envdir / "test" / "tmp")
+            assert session.env["TMPDIR"] == os.fspath(envdir / "test" / "tmp")
+
+        assert not (docs / ".nox").exists()
+
+    def test_absolute_envdir_after_chdir(self, tmp_path: Path) -> None:
+        session, runner = self.make_session_and_runner()
+        runner.global_config.noxfile = str(tmp_path / "noxfile.py")
+        envdir = tmp_path / "elsewhere" / ".nox"
+        runner.global_config.envdir = Path(envdir)
+        docs = tmp_path / "docs"
+        docs.mkdir()
+
+        with session.chdir(docs):
+            assert session.env_dir == envdir / "test"
+            assert session.cache_dir == envdir / ".cache"
+            assert session.create_tmp() == os.fspath(envdir / "test" / "tmp")
+
+    def test_relative_noxfile_after_chdir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, runner = self.make_session_and_runner()
+        monkeypatch.chdir(tmp_path)
+        runner.global_config.noxfile = "noxfile.py"
+        runner.global_config.envdir = ".nox"
+        assert runner.start_dir == os.path.realpath(tmp_path)
+        docs = tmp_path / "docs"
+        docs.mkdir()
+
+        with session.chdir(docs):
+            assert session.cache_dir == tmp_path.resolve() / ".nox" / ".cache"
+
+        assert not (docs / ".nox").exists()
+
     def test_no_bin_paths(self) -> None:
         session, runner = self.make_session_and_runner()
 
@@ -365,6 +410,15 @@ class TestSession:
         assert len(run.call_args_list) == 2
         assert "rich" in run.call_args_list[0][0][0]
         assert DIR / "resources/pep721example1.py" in run.call_args_list[1][0][0]
+
+    def test_run_install_script_no_dependencies(self) -> None:
+        session, _ = self.make_session_and_runner()
+
+        with mock.patch.object(nox.command, "run") as run:
+            session.install_and_run_script(DIR / "resources/pep723nodeps.py")
+
+        assert len(run.call_args_list) == 1
+        assert DIR / "resources/pep723nodeps.py" in run.call_args_list[0][0][0]
 
     def test_run_overly_env(self) -> None:
         session, runner = self.make_session_and_runner()
@@ -669,6 +723,39 @@ class TestSession:
                 "urllib3",
                 **_run_with_defaults(silent=True, external="error"),
             )
+
+    @pytest.mark.parametrize("log", [False, True])
+    @pytest.mark.parametrize("offline", [False, True])
+    @pytest.mark.parametrize("channel", ["", "conda-forge", ["a", "b"]])
+    def test_conda_install_rattler(
+        self, offline: bool, channel: str | list[str], log: bool
+    ) -> None:
+        _, runner = self.make_session_and_runner()
+        runner.venv = mock.create_autospec(nox.virtualenv.RattlerEnv)
+        assert runner.venv
+        runner.venv.location = "/path/to/rattler/env"
+        runner.venv.is_offline = lambda: offline  # type: ignore[union-attr]
+        runner.venv._reused = False
+
+        class SessionNoSlots(nox.sessions.Session):
+            pass
+
+        session = SessionNoSlots(runner=runner)
+
+        with mock.patch.object(session, "_run", autospec=True) as run:
+            session.conda_install(
+                "requests<99", "--file", "specs.txt", channel=channel, log=log
+            )
+
+        assert not run.called
+        channels = [channel] if isinstance(channel, str) and channel else channel
+        runner.venv.install.assert_called_once_with(  # type: ignore[union-attr]
+            "requests<99",
+            "--file",
+            "specs.txt",
+            channel=channels or [],
+            offline=offline,
+        )
 
     @pytest.mark.parametrize(
         ("no_install", "reused", "run_called"),
@@ -1079,6 +1166,18 @@ class TestSession:
                 "cowsay",
             )
 
+        # nox[uv] on Windows finds the bundled uv.exe
+        monkeypatch.setattr(nox.virtualenv, "UV", "/some/uv.exe")
+        with mock.patch.object(nox.command, "run", autospec=True) as run:
+            session.run("uvx", "cowsay")
+            run.assert_called_once()
+
+            ((call_args,), _) = run.call_args
+            assert call_args == (
+                "/some/uvx.exe",
+                "cowsay",
+            )
+
         # user installs uv in the session venv
         monkeypatch.setattr(
             shutil, "which", lambda x, path="": path + "/uv" if x == "uv" else None
@@ -1120,6 +1219,12 @@ class TestSession:
 
 
 class TestSessionRunner:
+    @pytest.fixture(autouse=True)
+    def _isolate_envdir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # make_runner puts envdir next to a noxfile in the cwd; some tests
+        # create a real venv there, which races under xdist.
+        monkeypatch.chdir(tmp_path)
+
     def make_runner(self) -> nox.sessions.SessionRunner:
         func = mock.Mock()
         func.python = None
@@ -1226,6 +1331,16 @@ class TestSessionRunner:
 
         assert isinstance(runner.venv, nox.virtualenv.ProcessEnv)
 
+    def test__create_venv_only_once(self) -> None:
+        runner = self.make_runner()
+        runner.func.python = False
+
+        runner._create_venv()
+        venv = runner.venv
+        runner._create_venv()
+
+        assert runner.venv is venv
+
     @mock.patch("nox.virtualenv.VirtualEnv.create", autospec=True)
     def test__create_venv(self, create: mock.Mock) -> None:
         runner = self.make_runner()
@@ -1274,6 +1389,18 @@ class TestSessionRunner:
         assert isinstance(runner.venv, expected_backend)
         assert runner.venv.interpreter == "coolpython"
         assert runner.venv.reuse_existing is True
+
+    @pytest.mark.parametrize("verbose", [False, True])
+    def test__create_venv_verbose(self, *, verbose: bool) -> None:
+        # ``--verbose`` logs the command that creates the virtualenv.
+        runner = self.make_runner()
+        runner.global_config.verbose = verbose
+
+        with mock.patch("nox.virtualenv.nox.command.run") as run:
+            runner._create_venv()
+
+        _args, kwargs = run.call_args
+        assert kwargs["log"] is verbose
 
     def test__create_venv_unexpected_venv_backend(self) -> None:
         runner = self.make_runner()

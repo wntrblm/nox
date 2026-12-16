@@ -131,7 +131,7 @@ Then running ``nox --session tests`` will actually run all parametrized versions
 Changing the sessions default backend
 -------------------------------------
 
-By default Nox uses ``virtualenv`` as the virtual environment backend for the sessions, but it also supports ``uv``, ``conda``, ``mamba``, ``micromamba``, and ``venv`` as well as no backend (passthrough to whatever python environment Nox is running on). You can change the default behaviour by using ``-db <backend>`` or ``--default-venv-backend <backend>``. Supported names are ``('none', 'uv', 'virtualenv', 'conda', 'mamba', 'micromamba', 'venv')``.
+By default Nox uses ``virtualenv`` as the virtual environment backend for the sessions, but it also supports ``uv``, ``conda``, ``mamba``, ``micromamba``, ``rattler``, and ``venv`` as well as no backend (passthrough to whatever python environment Nox is running on). You can change the default behaviour by using ``-db <backend>`` or ``--default-venv-backend <backend>``. Supported names are ``('none', 'uv', 'virtualenv', 'conda', 'mamba', 'micromamba', 'rattler', 'venv')``.
 
 
 .. tabs::
@@ -151,6 +151,14 @@ By default Nox uses ``virtualenv`` as the virtual environment backend for the se
    respective programs be pre-installed. ``uv`` is distributed as a Python
    package and can be installed with the ``nox[uv]`` extra.
 
+   The ``rattler`` backend creates conda environments with `py-rattler
+   <https://github.com/conda/rattler>`_ without needing an installed CLI.
+   Install it with the ``nox[rattler]`` extra; in script mode, list
+   ``nox[rattler]`` in the script dependencies. It solves from ``conda-forge``
+   unless ``venv_params`` sets ``--channel``. :meth:`session.conda_install
+   <nox.sessions.Session.conda_install>` accepts specs, ``--channel`` and
+   ``--file`` only.
+
 You can also set this option with the ``NOX_DEFAULT_VENV_BACKEND`` environment variable, or in the Noxfile with ``nox.options.default_venv_backend``. In case more than one is provided, the command line argument overrides the environment variable, which in turn overrides the Noxfile configuration.
 
 Note that using this option does not change the backend for sessions where ``venv_backend`` is explicitly set.
@@ -161,7 +169,12 @@ Note that using this option does not change the backend for sessions where ``ven
    as ``uv pip`` is used to install programs instead. If you need to manually
    interact with pip, you should install it with ``session.install("pip")``.
 
-Backends that could be missing (``uv``, ``conda``, ``mamba``, and ``micromamba``) can have a fallback using ``|``, such as ``uv|virtualenv`` or ``micromamba|mamba|conda``. This will use the first item that is available on the users system.
+Backends that could be missing (``uv``, ``conda``, ``mamba``, ``micromamba``, and ``rattler``) can have a fallback using ``|``, such as ``uv|virtualenv`` or ``micromamba|mamba|conda``. This will use the first item that is available on the user’s system.
+
+Quote the fallback chain on the command line so the shell passes it as one
+argument instead of treating ``|`` as a pipeline::
+
+    nox --default-venv-backend "uv|virtualenv"
 
 If you need to check to see which backend was selected, you can access it via
 ``session.venv_backend`` in your noxfile.
@@ -171,7 +184,7 @@ If you need to check to see which backend was selected, you can access it via
 Forcing the sessions backend
 ----------------------------
 
-You might work in a different environment than a project's default continuous integration settings, and might wish to get a quick way to execute the same tasks but on a different venv backend. For this purpose, you can temporarily force the backend used by **all** sessions in the current Nox execution by using ``-fb <backend>`` or ``--force-venv-backend <backend>``. No exceptions are made, the backend will be forced for all sessions run whatever the other options values and Noxfile configuration. Supported names are ``('none', 'uv', 'virtualenv', 'conda', 'mamba', 'micromamba', 'venv')``.
+You might work in a different environment than a project's default continuous integration settings, and might wish to get a quick way to execute the same tasks but on a different venv backend. For this purpose, you can temporarily force the backend used by **all** sessions in the current Nox execution by using ``-fb <backend>`` or ``--force-venv-backend <backend>``. No exceptions are made, the backend will be forced for all sessions run whatever the other options values and Noxfile configuration. Supported names are ``('none', 'uv', 'virtualenv', 'conda', 'mamba', 'micromamba', 'rattler', 'venv')``.
 
 .. code-block:: console
 
@@ -208,7 +221,7 @@ advantageous to reuse the virtualenvs between runs.  Use ``-r`` or
     nox --reuse-venv=yes # preferred
 
 If the Noxfile sets ``nox.options.reuse_existing_virtualenvs``, you can override the Noxfile setting from the command line by using ``--no-reuse-existing-virtualenvs``.
-Similarly you can override ``nox.options.reuse_venvs`` from the Noxfile via the command line by using ``--reuse-venv=yes|no|always|never``.
+Similarly you can override ``nox.options.reuse_venv`` from the Noxfile via the command line by using ``--reuse-venv=yes|no|always|never``.
 
 .. note::
 
@@ -324,21 +337,15 @@ If the Noxfile sets ``nox.options.stop_on_first_error``, you can override the No
 Running sessions in parallel
 ----------------------------
 
-.. warning::
-
-   Parallel execution is experimental. The behavior, options, and output can
-   change in a future release. Please report problems and give feedback on the
-   `issue tracker <https://github.com/wntrblm/nox/issues>`_.
-
 By default Nox runs sessions one at a time. Use ``-j`` / ``--parallel`` to run
 independent sessions concurrently, each in its own subprocess::
 
-    nox --parallel auto   # one session per CPU
+    nox --parallel auto   # one session per available CPU
     nox -j 4              # at most four sessions at once
 
-The value is a positive integer or ``auto`` (the number of CPUs). The default
-is ``1`` (sequential). The environment variable ``NOX_PARALLEL`` and
-``nox.options.parallel`` in the Noxfile are also honored.
+The value is a positive integer or ``auto`` (the number of CPUs available to
+the process). The default is ``1`` (sequential). The environment variable
+``NOX_PARALLEL`` and ``nox.options.parallel`` in the Noxfile are also honored.
 
 Parallel execution is opt-in per session: only sessions declared with
 ``allow_parallel=True`` may run at the same time::
@@ -409,6 +416,8 @@ By default Nox will warn but ultimately allow you to run programs not installed 
 .. code-block:: console
 
     nox --error-on-external-run
+
+Programs in sibling directories are still external, even when the directory names share a prefix with the virtualenv's binary directory.
 
 If the Noxfile sets ``nox.options.error_on_external_run``, you can override the Noxfile setting from the command line by using ``--no-error-on-external-run``.
 
@@ -506,6 +515,7 @@ set, Nox will output in plaintext. If this is not set, and ``FORCE_COLOR`` is
 present, color will be forced.
 
 You can manually control Nox's output using the ``--nocolor`` and ``--forcecolor`` flags.
+A flag takes precedence over both environment variables.
 
 For example, this will always output colorful logs:
 
