@@ -164,6 +164,9 @@ def test_iteration() -> None:
     assert len(manifest._consumed) == 2
     assert len(manifest._queue) == 0
 
+    # Consuming the queue must not remove the discovered sessions.
+    assert list(manifest.list_all_sessions()) == [(foo, False), (bar, False)]
+
     # Continuing past the end raises StopIteration.
     with pytest.raises(StopIteration):
         next(manifest)
