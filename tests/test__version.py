@@ -148,6 +148,16 @@ def test_check_nox_version_after_bom(tmp_path: Path) -> None:
         check_nox_version(str(path))
 
 
+def test_check_nox_version_with_declared_encoding(tmp_path: Path) -> None:
+    path = tmp_path / "noxfile.py"
+    path.write_text(
+        '# coding: latin-1\n# Café\nimport nox\nnox.needs_version = ">=9999.99.99"\n',
+        encoding="latin-1",
+    )
+    with pytest.raises(VersionCheckFailed):
+        check_nox_version(str(path))
+
+
 @pytest.mark.parametrize("specifiers", ["invalid", "2020.12.31"])
 def test_check_nox_version_invalid(
     temp_noxfile: Callable[[str], str], specifiers: str
