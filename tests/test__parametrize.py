@@ -182,11 +182,11 @@ def test_parametrize_decorator_id_list() -> None:
     [
         (
             {"ids": ["a", "b", "c"]},
-            "parametrize ids has 3 entries for 2 parameter sets",
+            "parametrize has more ids or tags than parameter sets",
         ),
         (
             {"tags": [["a"], ["b"], ["c"]]},
-            "parametrize tags has 3 entries for 2 parameter sets",
+            "parametrize has more ids or tags than parameter sets",
         ),
     ],
 )

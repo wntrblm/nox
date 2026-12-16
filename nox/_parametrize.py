@@ -164,26 +164,14 @@ def parametrize_decorator(
     else:
         _arg_values_list = list(arg_values_list)
 
-    n_values = len(_arg_values_list)
-    ids_list = list(ids or ())
-    tags_list = list(tags or ())
-
-    for name, entries in (("ids", ids_list), ("tags", tags_list)):
-        if len(entries) > n_values:
-            msg = (
-                f"parametrize {name} has {len(entries)} entries for "
-                f"{n_values} parameter sets"
-            )
-            raise ValueError(msg)
-
-    # Parameter sets without an id or tags get None.
+    # Missing ids or tags are padded with None; extra ones pad the values.
     param_specs: list[Param] = []
-    for param_arg_values, param_id, param_tags in zip(
-        _arg_values_list,
-        itertools.chain(ids_list, itertools.repeat(None)),
-        itertools.chain(tags_list, itertools.repeat(None)),
-        strict=False,
+    for param_arg_values, param_id, param_tags in itertools.zip_longest(
+        _arg_values_list, ids or (), tags or ()
     ):
+        if param_arg_values is None:
+            msg = "parametrize has more ids or tags than parameter sets"
+            raise ValueError(msg)
         if isinstance(param_arg_values, Param):
             param_spec = param_arg_values.copy()
             param_spec.arg_names = tuple(arg_names)
