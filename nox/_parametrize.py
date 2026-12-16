@@ -14,10 +14,9 @@
 
 from __future__ import annotations
 
-__lazy_modules__ = {"functools", "itertools"}
+__lazy_modules__ = {"functools"}
 
 import functools
-import itertools
 from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING, Any
 
@@ -164,25 +163,24 @@ def parametrize_decorator(
     else:
         _arg_values_list = list(arg_values_list)
 
-    # if ids aren't specified at all, make them an empty list for zip.
-    ids_list = list(ids) if ids else []
-    tags_list = list(tags) if tags is not None else []
+    # Parameter sets without an id or tags get None.
+    n_values = len(_arg_values_list)
+    ids_list: list[str | None] = list(ids or ())
+    tags_list: list[Sequence[str] | None] = list(tags or ())
 
-    # Extra ids or tags have no parameter set to attach to. Without this
-    # check, zip_longest pads the values with None and Param(*None) fails
-    # with a TypeError that does not mention ids or tags.
     for name, entries in (("ids", ids_list), ("tags", tags_list)):
-        if len(entries) > len(_arg_values_list):
+        if len(entries) > n_values:
             msg = (
                 f"parametrize {name} has {len(entries)} entries for "
-                f"{len(_arg_values_list)} parameter sets"
+                f"{n_values} parameter sets"
             )
             raise ValueError(msg)
+        entries.extend([None] * (n_values - len(entries)))
 
     # Generate params for each item in the param_args_values list.
     param_specs: list[Param] = []
-    for param_arg_values, param_id, param_tags in itertools.zip_longest(
-        _arg_values_list, ids_list, tags_list
+    for param_arg_values, param_id, param_tags in zip(
+        _arg_values_list, ids_list, tags_list, strict=True
     ):
         if isinstance(param_arg_values, Param):
             param_spec = param_arg_values.copy()
