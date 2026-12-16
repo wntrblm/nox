@@ -73,15 +73,15 @@ class Manifest:
         module_docstring: str | None = None,
     ) -> None:
         self._all_sessions: list[SessionRunner] = []
-        self._queue: list[SessionRunner] = []
         self._consumed: list[SessionRunner] = []
         self._config: NoxConfig = global_config
         self.module_docstring: str | None = module_docstring
 
-        # Create the sessions based on the provided session functions.
+        # make_session creates fresh runners, so discovery doesn't need the
+        # duplicate checks in add_session for every runner in the matrix.
         for name, func in session_functions.items():
-            for session in self.make_session(name, func):
-                self.add_session(session)
+            self._all_sessions.extend(self.make_session(name, func))
+        self._queue = self._all_sessions.copy()
 
     def __contains__(self, needle: str | SessionRunner) -> bool:
         if needle in self._queue or needle in self._consumed:
