@@ -947,7 +947,7 @@ def test_children_rejects_spawn_after_shutdown(
 ) -> None:
     children = _parallel._Children()
     popen = mock.MagicMock()
-    monkeypatch.setattr(_parallel.subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "Popen", popen)
 
     children.stop_all()
 
@@ -964,7 +964,7 @@ def test_children_tracks_process_until_context_exit(
     proc.__enter__.return_value = proc
     proc.__exit__.side_effect = lambda *_: children.stop_all()
     stop_procs = mock.Mock()
-    monkeypatch.setattr(_parallel.subprocess, "Popen", mock.Mock(return_value=proc))
+    monkeypatch.setattr(subprocess, "Popen", mock.Mock(return_value=proc))
     monkeypatch.setattr(_parallel, "_stop_procs", stop_procs)
 
     with children.spawn(["nox"], None):
