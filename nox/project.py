@@ -140,11 +140,10 @@ def python_versions(
     """
     Read a list of supported Python versions. Without ``max_version``, this
     will read the trove classifiers (recommended). With a ``max_version``, it
-    will read the requires-python setting for a lower bound, and will use the
-    value of ``max_version`` as the upper bound. (Reminder: you should never
-    set an upper bound in ``requires-python``). A minor version that
-    ``requires-python`` excludes with a wildcard, like ``!=3.9.*``, is left
-    out, and so is one that a compatible release like ``~=3.10.0`` caps.
+    list each minor version up to ``max_version`` that ``requires-python``
+    allows. ``requires-python`` must have a lower bound. A minor version that
+    it excludes, like with ``!=3.9.*`` or ``~=3.10.0``, is left out.
+    (Reminder: you should never set an upper bound in ``requires-python``).
     ``max_version`` must be a Python 3 version; a micro or pre-release part
     (like ``"3.14rc1"``) is ignored.
 
@@ -199,33 +198,9 @@ def python_versions(
         raise ValueError(msg)
 
     specifiers = packaging.specifiers.SpecifierSet(requires_python_str)
-    lower_bounds = [
-        packaging.version.Version(spec.version).release[:2]
-        for spec in specifiers
-        if spec.operator in {">", ">=", "~="}
-    ]
-    # A wildcard exclusion such as ``!=3.9.*`` rules out a whole minor
-    # version. Narrower ones (``!=3.9.1``, ``!=3.9.0.*``) do not.
-    exclusions = [
-        spec
-        for spec in specifiers
-        if spec.operator == "!="
-        and spec.version.endswith(".*")
-        and len(packaging.version.Version(spec.version[:-2]).release) <= 2
-    ]
-    # ``~=3.10.0`` means ``>=3.10.0, ==3.10.*``, so unlike ``~=3.10`` it also
-    # caps the minor version.
-    upper_bounds = [
-        packaging.version.Version(spec.version).release[:2]
-        for spec in specifiers
-        if spec.operator == "~="
-        and len(packaging.version.Version(spec.version).release) > 2
-    ]
-    if not lower_bounds:
+    if not any(spec.operator in {">", ">=", "~="} for spec in specifiers):
         msg = 'No minimum version found in "project.requires-python"'
         raise ValueError(msg)
-    min_version = max(lower_bounds)
-    minor_cap = min(upper_bounds) if upper_bounds else None
 
     major, max_minor_version = (*max_release, 0)[:2]
     if major != 3:
@@ -238,9 +213,9 @@ def python_versions(
     versions = [
         f"3.{m}"
         for m in range(max_minor_version + 1)
-        if (3, m) >= min_version
-        and (minor_cap is None or (3, m) <= minor_cap)
-        and all(spec.contains(f"3.{m}") for spec in exclusions)
+        if not (
+            specifiers & packaging.specifiers.SpecifierSet(f"==3.{m}.*")
+        ).is_unsatisfiable()
     ]
     if not versions:
         msg = f'"project.requires-python" excludes every version up to {max_version}'
