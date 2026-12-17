@@ -251,6 +251,12 @@ def test_filter_by_tags(tags: Sequence[str], session_count: int) -> None:
     assert len(manifest) == session_count
 
 
+def test_filter_by_tags_iterator() -> None:
+    manifest = Manifest(create_mock_sessions(), create_mock_config())
+    manifest.filter_by_tags(iter(["baz"]))
+    assert [session.name for session in manifest] == ["foo", "bar"]
+
+
 def test_list_all_sessions_with_filter() -> None:
     sessions = create_mock_sessions()
     manifest = Manifest(sessions, create_mock_config())
