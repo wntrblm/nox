@@ -243,6 +243,12 @@ def _highest_under_upper_bound(
     return major, minor
 
 
+def _allows_minor(allowed: specifiers.SpecifierSet, major: int, minor: int) -> bool:
+    return not (
+        allowed & specifiers.SpecifierSet(f"=={major}.{minor}.*")
+    ).is_unsatisfiable()
+
+
 def _concrete_install_target(interpreter: str) -> str | None:
     """Return a concrete version to hand to an installer, or ``None``.
 
@@ -290,9 +296,7 @@ def _concrete_install_target(interpreter: str) -> str | None:
             # Installers resolve "X.Y" to its latest patch release, so step up
             # past any minor that the other clauses exclude entirely.
             major, minor = release[:2]
-            while (
-                allowed & specifiers.SpecifierSet(f"=={major}.{minor}.*")
-            ).is_unsatisfiable():
+            while not _allows_minor(allowed, major, minor):
                 above = specifiers.SpecifierSet(f">={major}.{minor + 1}.dev0")
                 if (allowed & above).is_unsatisfiable():
                     return None
@@ -312,9 +316,7 @@ def _concrete_install_target(interpreter: str) -> str | None:
     # the pick, so step down through the minors until one clears the whole set.
     major, top_minor = min(candidates)
     for minor in range(top_minor, -1, -1):
-        if not (
-            allowed & specifiers.SpecifierSet(f"=={major}.{minor}.*")
-        ).is_unsatisfiable():
+        if _allows_minor(allowed, major, minor):
             return f"{prefix}{major}.{minor}{suffix}"
     return None
 
