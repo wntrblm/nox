@@ -591,6 +591,7 @@ def test_commands_with_requirements(makeconfig: Callable[[str], str]) -> None:
     )
 
 
+@pytest.mark.parametrize("quote", ['"', ""])
 @pytest.mark.parametrize(
     ("requirement_flag", "constraint_flag"),
     [("-r", "-c"), ("--requirement", "--constraint")],
@@ -600,6 +601,7 @@ def test_dependency_file_paths_with_spaces(
     tmp_path: Path,
     requirement_flag: str,
     constraint_flag: str,
+    quote: str,
 ) -> None:
     dep_dir = tmp_path / "dependency files"
     dep_dir.mkdir()
@@ -614,8 +616,8 @@ def test_dependency_file_paths_with_spaces(
             [testenv:lint]
             basepython = python{PYTHON_VERSION}
             deps =
-                {requirement_flag} "dependency files/requirements.txt"
-                {constraint_flag} "dependency files/constraints.txt"
+                {requirement_flag} {quote}dependency files/requirements.txt{quote}
+                {constraint_flag} {quote}dependency files/constraints.txt{quote}
                 pytest; python_version >= "3.10"
             """
         )
@@ -627,12 +629,18 @@ def test_dependency_file_paths_with_spaces(
     ) in result
 
 
-@pytest.mark.parametrize("escape_space", [" ", r"\ "])
+@pytest.mark.parametrize(
+    "line",
+    [
+        r'-r "C:\dependency files\requirements.txt"',
+        r'-r "C:\dependency\ files\requirements.txt"',
+        r"-r C:\dependency\ files\requirements.txt",
+    ],
+)
 def test_windows_dependency_file_paths(
-    monkeypatch: pytest.MonkeyPatch, escape_space: str
+    monkeypatch: pytest.MonkeyPatch, line: str
 ) -> None:
     monkeypatch.setattr(tox_to_nox.sys, "platform", "win32")
-    line = rf'-r "C:\dependency{escape_space}files\requirements.txt"'
     assert list(tox_to_nox._dependency_args([line])) == [
         "-r",
         r"C:\dependency files\requirements.txt",

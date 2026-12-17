@@ -71,9 +71,11 @@ def wrapjoin(seq: Iterable[Any]) -> str:
 def _dependency_args(lines: Iterable[str]) -> Iterable[str]:
     for line in lines:
         if re.match(r"^(?:-r|-c|--requirement|--constraint)(?:\s|=|$)", line):
-            # Preserve Windows path separators when shlex drops surrounding quotes.
+            # Protect Windows path separators without consuming tox's escaped spaces.
             option_line = (
-                line.replace("\\", "\\\\") if sys.platform == "win32" else line
+                re.sub(r"\\(?! )", lambda match: match[0] * 2, line)
+                if sys.platform == "win32"
+                else line
             )
             # Older tox escapes spaces even inside a quoted file name. shlex
             # leaves those backslashes in the resulting argument.
