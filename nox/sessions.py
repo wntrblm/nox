@@ -1211,19 +1211,14 @@ class SessionRunner:
         return self.env_runner.envdir
 
     def get_direct_dependencies(
-        self, sessions_by_id: Mapping[str, SessionRunner] | None = None
+        self, sessions_by_id: Mapping[str, Sequence[SessionRunner]] | None = None
     ) -> Iterator[SessionRunner]:
         """Yields the sessions of the session's direct dependencies.
 
         Args:
-            sessions_by_id (Mapping[str, ~nox.sessions.SessionRunner] | None): An
-                optional mapping from both normalized dependency signatures and names to
-                corresponding ``SessionRunner``s. If this is not provided,
-                ``self.manifest.all_sessions_by_signature`` will be used to find the
-                sessions corresponding to signatures in ``self.func.requires``, and
-                non-signature names (i.e. names of sessions that were parameterized with
-                multiple Pythons) in ``self.func.requires`` will be resolved via
-                ``self.manifest.parametrized_sessions_by_name``.
+            sessions_by_id: Optional mapping from each normalized dependency name
+                or signature to the matching runners. Defaults to the manifest's
+                mapping.
 
         Returns:
             Iterator[~nox.session.SessionRunner]
@@ -1233,27 +1228,12 @@ class SessionRunner:
         """
         from nox.manifest import _normalize_arg  # noqa: PLC0415
 
+        if sessions_by_id is None:
+            sessions_by_id = self.manifest.sessions_by_dependency()
         requirement = ""
         try:
-            if sessions_by_id is None:
-                sessions_by_signature = {
-                    _normalize_arg(signature): session
-                    for signature, session in (
-                        self.manifest.all_sessions_by_signature.items()
-                    )
-                }
-                parametrized_sessions_by_name = (
-                    self.manifest.parametrized_sessions_by_name
-                )
-                for requirement in self.func.requires:
-                    key = _normalize_arg(requirement)
-                    if key in sessions_by_signature:
-                        yield sessions_by_signature[key]
-                    else:
-                        yield from parametrized_sessions_by_name[key]
-            else:
-                for requirement in self.func.requires:
-                    yield sessions_by_id[_normalize_arg(requirement)]
+            for requirement in self.func.requires:
+                yield from sessions_by_id[_normalize_arg(requirement)]
         except KeyError as exc:
             msg = f"Session not found: {requirement}"
             raise KeyError(msg) from exc
