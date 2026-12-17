@@ -591,7 +591,6 @@ def test_commands_with_requirements(makeconfig: Callable[[str], str]) -> None:
     )
 
 
-@pytest.mark.parametrize("quote", ['"', ""])
 @pytest.mark.parametrize(
     ("requirement_flag", "constraint_flag"),
     [("-r", "-c"), ("--requirement", "--constraint")],
@@ -601,7 +600,6 @@ def test_dependency_file_paths_with_spaces(
     tmp_path: Path,
     requirement_flag: str,
     constraint_flag: str,
-    quote: str,
 ) -> None:
     dep_dir = tmp_path / "dependency files"
     dep_dir.mkdir()
@@ -616,8 +614,8 @@ def test_dependency_file_paths_with_spaces(
             [testenv:lint]
             basepython = python{PYTHON_VERSION}
             deps =
-                {requirement_flag} {quote}dependency files/requirements.txt{quote}
-                {constraint_flag} {quote}dependency files/constraints.txt{quote}
+                {requirement_flag} "dependency files/requirements.txt"
+                {constraint_flag} "dependency files/constraints.txt"
                 pytest; python_version >= "3.10"
             """
         )
@@ -629,19 +627,22 @@ def test_dependency_file_paths_with_spaces(
     ) in result
 
 
+# Exercise serialized tox output directly; a real Windows tox subprocess need
+# not accept the corresponding unquoted input in its configuration file.
+@pytest.mark.parametrize("flag", ["-r", "--requirement", "-c", "--constraint"])
 @pytest.mark.parametrize(
-    "line",
+    "path",
     [
-        r'-r "C:\dependency files\requirements.txt"',
-        r'-r "C:\dependency\ files\requirements.txt"',
-        r"-r C:\dependency\ files\requirements.txt",
+        r'"C:\dependency files\requirements.txt"',
+        r'"C:\dependency\ files\requirements.txt"',
+        r"C:\dependency\ files\requirements.txt",
     ],
 )
 def test_windows_dependency_file_paths(
-    monkeypatch: pytest.MonkeyPatch, line: str
+    monkeypatch: pytest.MonkeyPatch, flag: str, path: str
 ) -> None:
     monkeypatch.setattr(tox_to_nox.sys, "platform", "win32")
-    assert list(tox_to_nox._dependency_args([line])) == [
-        "-r",
+    assert list(tox_to_nox._dependency_args([f"{flag} {path}"])) == [
+        flag,
         r"C:\dependency files\requirements.txt",
     ]
