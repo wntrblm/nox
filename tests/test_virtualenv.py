@@ -356,6 +356,9 @@ OLD_UV, NEW_UV = "0.10.11", "0.10.12"
         (OLD_UV, None, "uv"),
         (OLD_UV, "python", "uv"),
         (OLD_UV, "~=3", "uv"),
+        (OLD_UV, "<3.12.", "uv"),
+        (OLD_UV, ">=3.6t", "uv"),
+        (OLD_UV, "<3.8t", "virtualenv"),
     ],
 )
 def test_get_virtualenv_uv_floor(

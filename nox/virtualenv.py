@@ -1128,24 +1128,11 @@ ALL_VENVS: dict[str, Callable[..., ProcessEnv]] = {
 }
 
 
-def _uv_min_python(uv_ver: version.Version) -> tuple[int, int]:
-    """Return the oldest Python ``uv venv`` accepts for this uv version.
-
-    Older targets fail with "Python <version> is not supported. Please use
-    Python <floor> or newer." uv lowered that floor from 3.8 to 3.6 in 0.10.12.
-    """
-    if version.Version("0.10.12") <= uv_ver:
-        return (3, 6)
-    return (3, 8)
-
-
 def _uv_rejects_interpreter(interpreter: Python) -> bool:
-    """Return ``True`` only when uv is known to reject ``interpreter``.
+    """Return ``True`` only when uv rejects every Python ``interpreter`` allows.
 
-    A concrete ``major.minor`` is compared with uv's floor. A PEP 440 range is
-    rejected only when it allows no version at or above the floor, since a
-    range like ``>=3.6`` may still discover a newer interpreter. Bare names and
-    paths carry no version, so uv is left to decide for itself.
+    uv lowered its floor from 3.8 to 3.6 in 0.10.12. Names and paths carry no
+    version, so uv is left to decide for them.
     """
     if not isinstance(interpreter, str):
         return False
@@ -1154,28 +1141,21 @@ def _uv_rejects_interpreter(interpreter: Python) -> bool:
 
     # Match VirtualEnv, which accepts "pypy-3.10" as a spelling of "pypy3.10".
     if interpreter.startswith("pypy-"):
-        interpreter = interpreter[:4] + interpreter[5:]
-
-    floor = _uv_min_python(_uv_state()[2])
-    spec = PythonSpec.from_string_spec(interpreter)
-    if spec.version_specifier is None:
-        if spec.major is None or spec.minor is None:
-            return False
-        return (spec.major, spec.minor) < floor
-
-    # python-discovery's specifiers don't understand the free-threaded "t"
-    # suffix, so check the bare versions with packaging instead.
+        interpreter = "pypy" + interpreter[5:]
+    stripped, _ = _split_free_threaded(interpreter)
     try:
-        allowed = specifiers.SpecifierSet(
-            ",".join(
-                f"{s.operator}{s.version_str.removesuffix('t')}"
-                for s in spec.version_specifier.specifiers
-            )
-        )
-    except specifiers.InvalidSpecifier:
+        spec = PythonSpec.from_string_spec(stripped)
+        if spec.version_specifier is not None:
+            allowed = specifiers.SpecifierSet(str(spec.version_specifier))
+        elif spec.major is not None and spec.minor is not None:
+            allowed = specifiers.SpecifierSet(f"=={spec.major}.{spec.minor}.*")
+        else:
+            return False
+    except ValueError:
+        # An unparsable range; InvalidSpecifier is a ValueError too.
         return False
-    major, minor = floor
-    return (allowed & specifiers.SpecifierSet(f">={major}.{minor}")).is_unsatisfiable()
+    floor = "3.6" if _uv_state()[2] >= version.Version("0.10.12") else "3.8"
+    return (allowed & specifiers.SpecifierSet(f">={floor}")).is_unsatisfiable()
 
 
 def get_virtualenv(
