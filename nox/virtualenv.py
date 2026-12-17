@@ -312,7 +312,9 @@ def _concrete_install_target(interpreter: str) -> str | None:
     # the pick, so step down through the minors until one clears the whole set.
     major, top_minor = min(candidates)
     for minor in range(top_minor, -1, -1):
-        if allowed.contains(f"{major}.{minor}"):
+        if not (
+            allowed & specifiers.SpecifierSet(f"=={major}.{minor}.*")
+        ).is_unsatisfiable():
             return f"{prefix}{major}.{minor}{suffix}"
     return None
 
