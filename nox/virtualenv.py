@@ -287,32 +287,16 @@ def _concrete_install_target(interpreter: str) -> str | None:
             release = version.Version(floor).release
             if len(release) < 2:
                 return f"{prefix}{floor}{suffix}"
-            # Installers resolve "X.Y" to its latest patch release, so the
-            # floor minor is usable as long as some patch of it satisfies
-            # the whole set (">3.11" and "!=3.11" both leave 3.11 usable).
-            # A clause can exclude the whole minor ("!=3.11.*"), so step up
-            # through the minors until one clears the whole set. Stepping
-            # past every minor any clause mentions (plus one per clause for
-            # exclusions) means an upper bound rules the rest out.
-            clause_releases = [
-                version.Version(clause_version.removesuffix(".*")).release
-                for _, clause_version in clauses
-            ]
-            patches = {0, 1, 999}
-            for clause_release in clause_releases:
-                if len(clause_release) > 2:
-                    patches.update({clause_release[2], clause_release[2] + 1})
+            # Installers resolve "X.Y" to its latest patch release, so step up
+            # past any minor that the other clauses exclude entirely.
             major, minor = release[:2]
-            top_minor = (
-                max(r[1] for r in clause_releases if len(r) > 1) + len(clauses) + 1
-            )
-            while not any(
-                allowed.contains(f"{major}.{minor}.{patch}", prereleases=True)
-                for patch in patches
-            ):
-                minor += 1
-                if minor > top_minor:
+            while (
+                allowed & specifiers.SpecifierSet(f"=={major}.{minor}.*")
+            ).is_unsatisfiable():
+                above = specifiers.SpecifierSet(f">={major}.{minor + 1}.dev0")
+                if (allowed & above).is_unsatisfiable():
                     return None
+                minor += 1
             if minor == release[1]:
                 return f"{prefix}{floor}{suffix}"
             return f"{prefix}{major}.{minor}{suffix}"
