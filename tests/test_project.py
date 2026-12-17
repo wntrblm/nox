@@ -241,6 +241,35 @@ def test_python_range_all_excluded(requires_python: str) -> None:
         python_versions(pyproject, max_version="3.11")
 
 
+@pytest.mark.parametrize(
+    ("requires_python", "expected"),
+    [
+        # "~=3.10.0" is ">=3.10.0, ==3.10.*", so it caps the minor version.
+        ("~=3.10.0", ["3.10"]),
+        ("~=3.10.2", ["3.10"]),
+        ("~=3.9.1", ["3.9"]),
+        # Without a micro version there is no cap.
+        ("~=3.10", ["3.10", "3.11", "3.12"]),
+        # A cap applies alongside a separate lower bound.
+        (">=3.9, ~=3.11.0", ["3.11"]),
+    ],
+)
+def test_python_range_compatible_release_cap(
+    requires_python: str, expected: list[str]
+) -> None:
+    pyproject = {"project": {"requires-python": requires_python}}
+
+    assert python_versions(pyproject, max_version="3.12") == expected
+
+
+def test_python_range_compatible_release_cap_below_python3() -> None:
+    # "~=2.7.1" is ">=2.7.1, ==2.7.*", which allows no Python 3 version.
+    pyproject = {"project": {"requires-python": "~=2.7.1"}}
+
+    with pytest.raises(ValueError, match="excludes every version"):
+        python_versions(pyproject, max_version="3.12")
+
+
 @pytest.mark.parametrize("max_version", ["2.7", "2", "4", "4.0", "4.1"])
 def test_python_range_max_version_not_python3(max_version: str) -> None:
     pyproject = {"project": {"requires-python": ">=2.7"}}
