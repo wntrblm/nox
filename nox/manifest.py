@@ -234,10 +234,10 @@ class Manifest:
         """Filter sessions by their tags.
 
         Args:
-            tags (list[str]): A list of tags which session names
-                are checked against.
+            tags (Iterable[str]): Tags to match against each session.
         """
-        self._queue = [x for x in self._queue if set(x.tags).intersection(tags)]
+        selected_tags = set(tags)
+        self._queue = [x for x in self._queue if not selected_tags.isdisjoint(x.tags)]
 
     def add_dependencies(self) -> None:
         """Add direct and recursive dependencies to the queue.
