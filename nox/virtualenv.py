@@ -49,7 +49,7 @@ from nox.logger import logger
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from python_discovery import DiskCache, PythonInfo
+    from python_discovery import DiskCache, PythonInfo, PythonSpec
 
     from nox._typing import Python
 
@@ -240,6 +240,41 @@ def _highest_under_upper_bound(
     return major, minor
 
 
+def _parse_spec(
+    interpreter: str,
+) -> tuple[PythonSpec, specifiers.SpecifierSet, bool] | None:
+    """Parse *interpreter* into its spec, allowed versions, and free-threading.
+
+    A concrete version like ``3.12`` allows ``==3.12.*``. The flag is set when
+    a ``t`` suffix was stripped from a range (``>=3.13t``). Returns ``None``
+    for a spec without a minor version (names, paths) and for a range that
+    can't be parsed (``<3.12.``).
+    """
+    from python_discovery import PythonSpec  # noqa: PLC0415
+
+    stripped, free_threaded = _split_free_threaded(interpreter)
+    try:
+        spec = PythonSpec.from_string_spec(stripped)
+        if spec.version_specifier is not None:
+            # Rebuild the set from its string form: the parsed specifiers drop
+            # the ".*" from a clause like "!=3.11.*", which would make it look
+            # like the exact exclusion "!=3.11" that a later patch satisfies.
+            allowed = specifiers.SpecifierSet(str(spec.version_specifier))
+        elif _RANGE_SPEC.match(interpreter):  # pragma: no cover
+            # python-discovery 1.6.6 and 1.6.7 read a range they can't parse
+            # as a path instead.
+            return None
+        elif spec.major is not None and spec.minor is not None:
+            allowed = specifiers.SpecifierSet(f"=={spec.major}.{spec.minor}.*")
+        else:
+            return None
+    except ValueError:
+        # python-discovery after 1.6.7 raises on a range it can't parse, and
+        # InvalidSpecifier is a ValueError too.
+        return None
+    return spec, allowed, free_threaded
+
+
 def _allows_minor(allowed: specifiers.SpecifierSet, major: int, minor: int) -> bool:
     return not (
         allowed & specifiers.SpecifierSet(f"=={major}.{minor}.*")
@@ -262,27 +297,15 @@ def _concrete_install_target(interpreter: str) -> str | None:
     usable bound (``!=3.12``, ``<4``, ``<3.12.``) or no usable version at all
     (``>=3.12,<3.12``) return ``None``.
     """
-    from python_discovery import PythonSpec  # noqa: PLC0415
-
-    stripped, free_threaded = _split_free_threaded(interpreter)
-    try:
-        spec = PythonSpec.from_string_spec(stripped)
-    except ValueError:
-        # python-discovery after 1.6.7 raises on a range it can't parse (``<3.12.``).
+    if not _RANGE_SPEC.match(interpreter):
+        return interpreter
+    parsed = _parse_spec(interpreter)
+    if parsed is None:
         return None
-    if spec.version_specifier is None:
-        # 1.6.6 and 1.6.7 read a range they can't parse as a path instead.
-        return None if _RANGE_SPEC.match(interpreter) else interpreter
+    spec, allowed, free_threaded = parsed
     impl = spec.implementation
     prefix = impl if impl and impl != "cpython" else ""
     suffix = "t" if free_threaded else ""
-    # Rebuild the set from its string form: the parsed specifiers drop the
-    # ".*" from a clause like "!=3.11.*", which would make it look like the
-    # exact exclusion "!=3.11" that a later patch release still satisfies.
-    try:
-        allowed = specifiers.SpecifierSet(str(spec.version_specifier))
-    except specifiers.InvalidSpecifier:  # pragma: no cover (python-discovery<1.6.6)
-        return None
     clauses = [(s.operator, s.version) for s in allowed]
     for operator, version_str in clauses:
         if operator in {">=", "==", "~=", ">"}:
@@ -1160,23 +1183,13 @@ def _uv_rejects_interpreter(interpreter: Python) -> bool:
     if not isinstance(interpreter, str):
         return False
 
-    from python_discovery import PythonSpec  # noqa: PLC0415
-
     # Match VirtualEnv, which accepts "pypy-3.10" as a spelling of "pypy3.10".
     if interpreter.startswith("pypy-"):
         interpreter = "pypy" + interpreter[5:]
-    stripped, _ = _split_free_threaded(interpreter)
-    try:
-        spec = PythonSpec.from_string_spec(stripped)
-        if spec.version_specifier is not None:
-            allowed = specifiers.SpecifierSet(str(spec.version_specifier))
-        elif spec.major is not None and spec.minor is not None:
-            allowed = specifiers.SpecifierSet(f"=={spec.major}.{spec.minor}.*")
-        else:
-            return False
-    except ValueError:
-        # An unparsable range; InvalidSpecifier is a ValueError too.
+    parsed = _parse_spec(interpreter)
+    if parsed is None:
         return False
+    _, allowed, _ = parsed
     floor = "3.6" if _uv_state()[2] >= version.Version("0.10.12") else "3.8"
     return (allowed & specifiers.SpecifierSet(f">={floor}")).is_unsatisfiable()
 
