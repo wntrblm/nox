@@ -228,8 +228,7 @@ def python_versions(
     versions = [
         f"3.{m}"
         for m in range(max_minor_version + 1)
-        if (3, m) >= min_version
-        and all(spec.contains(f"3.{m}", prereleases=True) for spec in exclusions)
+        if (3, m) >= min_version and all(spec.contains(f"3.{m}") for spec in exclusions)
     ]
     if not versions:
         msg = f'"project.requires-python" excludes every version up to {max_version}'

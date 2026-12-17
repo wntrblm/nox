@@ -29,7 +29,6 @@ __lazy_modules__ = {
     "packaging.requirements",
     "packaging.specifiers",
     "packaging.utils",
-    "packaging.version",
     "pathlib",
     "shutil",
     "subprocess",
@@ -48,7 +47,6 @@ from typing import TYPE_CHECKING, Literal, NoReturn, cast
 import packaging.requirements
 import packaging.specifiers
 import packaging.utils
-import packaging.version
 
 import nox.command
 import nox.registry
@@ -153,14 +151,7 @@ def check_dependencies(dependencies: list[str]) -> bool:
     for dep in expanded_deps:
         if dep.specifier:
             version = importlib.metadata.version(dep.name)
-            # prereleases=True so an installed prerelease still matches plain
-            # specs like ">=1" (packaging<26 rejects it by default); PEP 440
-            # ordering (beta < final) still applies.
-            try:
-                if not dep.specifier.contains(version, prereleases=True):
-                    return False
-            # packaging<26 raises on non-PEP 440 versions instead of returning False
-            except packaging.version.InvalidVersion:
+            if not dep.specifier.contains(version):
                 return False
         if dep.url:
             dist = importlib.metadata.distribution(dep.name)
@@ -182,9 +173,7 @@ def check_requires_python(requires_python: str | None, version: str) -> bool:
     except packaging.specifiers.InvalidSpecifier as err:
         msg = f'Invalid "requires-python": {requires_python!r} ({err})'
         raise SystemExit(msg) from err
-    # prereleases=True so a prerelease interpreter still matches plain specs
-    # like ">=3.9"; PEP 440 ordering (beta < final) still applies.
-    return specifiers.contains(version, prereleases=True)
+    return specifiers.contains(version)
 
 
 def _format_python_version(version_info: tuple[int, int, int, str, int]) -> str:
