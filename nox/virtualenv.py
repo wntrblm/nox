@@ -1128,6 +1128,36 @@ ALL_VENVS: dict[str, Callable[..., ProcessEnv]] = {
 }
 
 
+def _uv_rejects_interpreter(interpreter: Python) -> bool:
+    """Return ``True`` only when uv rejects every Python ``interpreter`` allows.
+
+    uv lowered its floor from 3.8 to 3.6 in 0.10.12. Names and paths carry no
+    version, so uv is left to decide for them.
+    """
+    if not isinstance(interpreter, str):
+        return False
+
+    from python_discovery import PythonSpec  # noqa: PLC0415
+
+    # Match VirtualEnv, which accepts "pypy-3.10" as a spelling of "pypy3.10".
+    if interpreter.startswith("pypy-"):
+        interpreter = "pypy" + interpreter[5:]
+    stripped, _ = _split_free_threaded(interpreter)
+    try:
+        spec = PythonSpec.from_string_spec(stripped)
+        if spec.version_specifier is not None:
+            allowed = specifiers.SpecifierSet(str(spec.version_specifier))
+        elif spec.major is not None and spec.minor is not None:
+            allowed = specifiers.SpecifierSet(f"=={spec.major}.{spec.minor}.*")
+        else:
+            return False
+    except ValueError:
+        # An unparsable range; InvalidSpecifier is a ValueError too.
+        return False
+    floor = "3.6" if _uv_state()[2] >= version.Version("0.10.12") else "3.8"
+    return (allowed & specifiers.SpecifierSet(f">={floor}")).is_unsatisfiable()
+
+
 def get_virtualenv(
     *backends: str,
     download_python: Literal["auto", "never", "always"],
@@ -1150,13 +1180,21 @@ def get_virtualenv(
             msg = f"Only optional backends ({sorted(optional_venvs)!r}) may have a fallback, {bk!r} is not optional."
             raise ValueError(msg)
 
-    for bk in backends:
-        if optional_venvs.get(bk, True):
-            backend = bk
-            break
-    else:
+    available = [bk for bk in backends if optional_venvs.get(bk, True)]
+    if not available:
         msg = f"No backends present, looked for {backends!r}."
         raise ValueError(msg)
+
+    backend = available[0]
+    # uv rejects old Pythons outright instead of leaving them to another
+    # backend. Skip it only when another available backend can take over;
+    # otherwise use it, so that uv's own error is what the user sees.
+    if backend == "uv" and len(available) > 1 and _uv_rejects_interpreter(interpreter):
+        backend = available[1]
+        logger.info(
+            f"uv cannot create an environment for Python {interpreter!r},"
+            f" using the {backend!r} backend instead."
+        )
 
     if backend == "none" or interpreter is False:
         return ALL_VENVS["none"]()
