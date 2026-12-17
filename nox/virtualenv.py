@@ -231,10 +231,7 @@ def _highest_under_upper_bound(
     """
     if operator not in {"<", "<="}:
         return None
-    try:
-        release = version.Version(version_str).release
-    except version.InvalidVersion:  # pragma: no cover (python-discovery<1.6.6)
-        return None
+    release = version.Version(version_str).release
     if len(release) < 2:
         return None
     major, minor = release[0], release[1] - 1
@@ -297,10 +294,10 @@ def _concrete_install_target(interpreter: str) -> str | None:
             # past any minor that the other clauses exclude entirely.
             major, minor = release[:2]
             while not _allows_minor(allowed, major, minor):
-                above = specifiers.SpecifierSet(f">={major}.{minor + 1}.dev0")
+                minor += 1
+                above = specifiers.SpecifierSet(f">={major}.{minor}.dev0")
                 if (allowed & above).is_unsatisfiable():
                     return None
-                minor += 1
             if minor == release[1]:
                 return f"{prefix}{floor}{suffix}"
             return f"{prefix}{major}.{minor}{suffix}"
