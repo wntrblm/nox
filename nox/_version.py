@@ -93,7 +93,7 @@ def _check_nox_version_satisfies(needs_version: str) -> None:
             message += f", did you mean '>= {needs_version}'?"
         raise InvalidVersionSpecifier(message) from error
 
-    if not specifiers.contains(version, prereleases=True):
+    if not specifiers.contains(version):
         msg = f"The Noxfile requires Nox {specifiers}, you have {version}"
         raise VersionCheckFailed(msg)
 
