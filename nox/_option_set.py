@@ -359,11 +359,9 @@ class Options(Generic[ConfigT]):
             elif option.env_var and (env_value := os.environ.get(option.env_var)):
                 kind, _ = _analyze_type(field.type)
                 if kind == "list":
-                    # "a, b" and "a,b," are natural ways to write these;
-                    # the spaces and the empty entry are not session or
-                    # interpreter names.
+                    # "a, b" and "a,b," are cleaned up.
                     value = [
-                        part.strip() for part in env_value.split(",") if part.strip()
+                        p for part in env_value.split(",") if (p := part.strip())
                     ]
                 else:
                     value = env_value
