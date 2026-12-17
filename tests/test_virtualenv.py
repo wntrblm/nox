@@ -2169,6 +2169,15 @@ def test_rattler_parse_args(tmp_path: Path) -> None:
         parse(["--yes", "six"])
 
 
+@pytest.mark.parametrize(
+    "args", [["-c"], ["--channel"], ["--file"], ["-c", "bioconda", "--channel"]]
+)
+def test_rattler_parse_args_missing_value(args: list[str]) -> None:
+    """A channel/file option with no value is a user error, not a crash."""
+    with pytest.raises(ValueError, match="Expected a value after the"):
+        nox.virtualenv._parse_conda_args(args)
+
+
 def test_rattler_env_create(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sync = mock.Mock()
     monkeypatch.setattr(nox._rattler, "sync", sync)

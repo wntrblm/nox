@@ -88,6 +88,28 @@ def test_load_duplicate_script_blocks_when_one_is_empty(tmp_path: Path) -> None:
         nox.project.load_toml(filepath)
 
 
+def test_load_script_block_with_declared_encoding(tmp_path: Path) -> None:
+    path = tmp_path / "example.py"
+    path.write_text(
+        textwrap.dedent(
+            """\
+            #!/usr/bin/env python
+            # coding: latin-1
+            # /// script
+            # dependencies = ["rich"]
+            # description = "Café"
+            # ///
+            """
+        ),
+        encoding="latin-1",
+    )
+
+    assert nox.project.load_toml(path) == {
+        "dependencies": ["rich"],
+        "description": "Café",
+    }
+
+
 def test_load_no_script_block(tmp_path: Path) -> None:
     filepath = tmp_path / "example.py"
     filepath.write_text(

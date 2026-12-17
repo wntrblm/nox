@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 import argcomplete.completers
 
 from nox.tasks import discover_manifest, filter_manifest, load_nox_module
+from nox.virtualenv import ALL_VENVS
 
 if TYPE_CHECKING:
     import argparse
@@ -38,6 +39,7 @@ __all__ = [
     "python_completer",
     "session_completer",
     "tag_completer",
+    "venv_backend_completer",
 ]
 
 
@@ -54,6 +56,9 @@ json_file_completer: argcomplete.completers.FilesCompleter = (
 # argcomplete only iterates the choices, but it types them as a mapping.
 empty_completer: argcomplete.completers.ChoicesCompleter = (
     argcomplete.completers.ChoicesCompleter({})
+)
+venv_backend_completer: argcomplete.completers.ChoicesCompleter = (
+    argcomplete.completers.ChoicesCompleter(ALL_VENVS)
 )
 
 
