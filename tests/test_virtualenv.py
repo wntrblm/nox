@@ -1522,6 +1522,7 @@ def test_get_python_discovery_cache_oserror(monkeypatch: pytest.MonkeyPatch) -> 
         ("pypy<3.11", "pypy3.10"),
         ("<3.12,!=3.11.*", "3.10"),
         ("<3.14,!=3.13.*,!=3.12.*", "3.11"),
+        ("<3.14,!=3.13", "3.13"),
         ("<3.14t,!=3.13.*", "3.12t"),
         ("<3.13,<3.14t", "3.12t"),
         ("<3.1,!=3.0.*", None),
@@ -1531,6 +1532,11 @@ def test_get_python_discovery_cache_oserror(monkeypatch: pytest.MonkeyPatch) -> 
         ("<4", None),
         ("<3.0", None),
         ("!=3.12", None),
+        (">=3", "3"),
+        (">=3.11,!=3.11.*,!=3.12.*", "3.13"),
+        (">=3.11,!=3.11", "3.11"),
+        (">=3.11,<3.12,!=3.11.*", None),
+        ("pypy>=3.11t,!=3.11.*", "pypy3.12t"),
     ],
 )
 def test_concrete_install_target(spec: str, expected: str | None) -> None:
