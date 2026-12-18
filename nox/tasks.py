@@ -20,6 +20,7 @@ __lazy_modules__ = {
     "importlib.util",
     "json",
     "nox",
+    "nox._option_set",
     "nox._resolver",
     "nox._version",
     "nox.logger",
@@ -38,6 +39,7 @@ from colorlog.escape_codes import parse_colors
 
 import nox
 from nox import _merge, registry
+from nox._option_set import Source
 from nox._resolver import CycleError
 from nox._version import InvalidVersionSpecifier, VersionCheckFailed, check_nox_version
 from nox.logger import logger
@@ -207,20 +209,20 @@ def filter_manifest(manifest: Manifest, global_config: NoxConfig) -> Manifest | 
         logger.error(f"No sessions found in {global_config.noxfile}.")
         return 3
 
-    # Filter by the name of any explicit sessions.
-    # This can raise KeyError if a specified session does not exist;
-    # log this if it happens. The sessions does not come from the Noxfile
-    # if keywords is not empty or tags are supplied.
-    if global_config.tags is None and not global_config.keywords:
-        if global_config.sessions is None:
-            manifest.filter_by_default()
-        else:
-            try:
-                manifest.filter_by_name(global_config.sessions)
-            except KeyError as exc:
-                logger.error("Error while collecting sessions.")
-                logger.error(exc.args[0])
-                return 3
+    # Tags and keywords replace default selection, including Noxfile defaults,
+    # while explicit names from the command line or environment still apply.
+    has_filter = global_config.tags is not None or bool(global_config.keywords)
+    if global_config.sessions is not None and (
+        not has_filter or global_config.provenance("sessions") >= Source.ENVIRONMENT
+    ):
+        try:
+            manifest.filter_by_name(global_config.sessions)
+        except KeyError as exc:
+            logger.error("Error while collecting sessions.")
+            logger.error(exc.args[0])
+            return 3
+    elif not has_filter:
+        manifest.filter_by_default()
 
     if not manifest and not global_config.list_sessions:
         print("No sessions selected. Please select a session with -s <session name>.\n")
