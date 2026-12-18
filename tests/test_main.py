@@ -328,6 +328,36 @@ def test_main_list_option_from_nox_env_var(
 
 
 @pytest.mark.parametrize(
+    ("var", "option", "env", "values"),
+    [
+        ("NOXSESSION", "sessions", "lint, tests", ["lint", "tests"]),
+        ("NOXPYTHON", "pythons", " 3.11 , 3.12 ", ["3.11", "3.12"]),
+        ("NOXEXTRAPYTHON", "extra_pythons", "3.11,,3.12,", ["3.11", "3.12"]),
+        ("NOXFORCEPYTHON", "force_pythons", "3.11, 3.12", ["3.11", "3.12"]),
+    ],
+    ids=["sessions", "pythons", "extra_pythons_empty_items", "force_pythons"],
+)
+def test_main_list_option_from_nox_env_var_with_spaces(
+    monkeypatch: pytest.MonkeyPatch,
+    var: str,
+    option: str,
+    env: str,
+    values: list[str],
+) -> None:
+    monkeypatch.setenv(var, env)
+    monkeypatch.setattr(sys, "argv", [sys.executable])
+
+    with mock.patch("nox.workflow.execute") as execute:
+        execute.return_value = 0
+        with mock.patch.object(sys, "exit") as mock_exit:
+            nox.main()
+            mock_exit.assert_called_once_with(0)
+
+        config = execute.call_args[1]["global_config"]
+        assert getattr(config, option) == values
+
+
+@pytest.mark.parametrize(
     ("options", "env", "expected"),
     [
         (["--default-venv-backend", "conda"], "", "conda"),
