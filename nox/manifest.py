@@ -14,12 +14,11 @@
 
 from __future__ import annotations
 
-__lazy_modules__ = {"ast", "itertools", "nox._resolver", "nox.sessions", "operator"}
+__lazy_modules__ = {"ast", "itertools", "nox._resolver", "nox.sessions"}
 
 import ast
 import functools
 import itertools
-import operator
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
@@ -134,20 +133,17 @@ class Manifest:
 
     @property
     def parametrized_sessions_by_name(self) -> dict[str, list[SessionRunner]]:
-        """Returns a mapping from names to all sessions that are parameterizations of
-        the ``@session`` with each name.
-
-        The sessions in each returned list will occur in the same order as they occur in
-        ``self._all_sessions``.
-        """
-        parametrized_sessions = filter(operator.attrgetter("multi"), self._all_sessions)
-        key = operator.attrgetter("name")
-        # Note that ``sorted`` uses a stable sorting algorithm.
+        """Map shared selectors and parametrized names to runners in declaration order."""
+        groups: dict[str, list[SessionRunner]] = {}
+        for session in self._all_sessions:
+            # A name can also occur in the same runner's signatures.
+            selectors = map(_normalize_arg, (session.name, *session.signatures))
+            for selector in dict.fromkeys(selectors):
+                groups.setdefault(selector, []).append(session)
         return {
-            name: list(sessions_parametrizing_name)
-            for name, sessions_parametrizing_name in itertools.groupby(
-                sorted(parametrized_sessions, key=key), key
-            )
+            name: sessions
+            for name, sessions in groups.items()
+            if len(sessions) > 1 or (sessions[0].multi and name == sessions[0].name)
         }
 
     def add_session(self, session: SessionRunner) -> None:
@@ -251,40 +247,24 @@ class Manifest:
             for signature, session in self.all_sessions_by_signature.items()
         }
 
-        # For each session that was parametrized from a list of Pythons, create a fake
-        # parent session that depends on it.
-        parent_sessions: set[SessionRunner] = set()
-        for (
-            parent_name,
-            parametrized_sessions,
-        ) in self.parametrized_sessions_by_name.items():
-            parent_func = _null_session_func.copy()
-            parent_func.requires = [
-                session.signatures[0]
-                for session in parametrized_sessions
-                if session.signatures
-            ]
-            parent_session = SessionRunner(
-                parent_name, [], parent_func, self._config, self, multi=False
+        # Link each synthetic parent to its actual runners. Looking them up
+        # again by first signature can select a different interpreter when
+        # --force-python gives several runners the same short signature.
+        parent_sessions: dict[SessionRunner, Iterator[SessionRunner]] = {}
+        for name, sessions in self.parametrized_sessions_by_name.items():
+            parent = SessionRunner(
+                name, [], _null_session_func, self._config, self, multi=False
             )
-            parent_sessions.add(parent_session)
-            sessions_by_id[parent_name] = parent_session
+            parent_sessions[parent] = iter(sessions)
+            sessions_by_id[name] = parent
 
-        # Construct the dependency graph. Note that this is done lazily with iterators
-        # so that we won't raise if a session that doesn't actually need to run declares
-        # missing/improper dependencies.
+        # Resolve requirements lazily so invalid dependencies on unselected
+        # sessions do not prevent the requested sessions from running.
         dependency_graph = {
             session: session.get_direct_dependencies(sessions_by_id)
-            for session in sessions_by_id.values()
+            for session in self._all_sessions
         }
-
-        # Sessions without any signatures (e.g. the placeholder session created
-        # when a parametrized session has an empty list of parameters) are not
-        # in ``sessions_by_id``, so add any missing queued sessions to the graph.
-        for session in self._queue:
-            dependency_graph.setdefault(
-                session, session.get_direct_dependencies(sessions_by_id)
-            )
+        dependency_graph.update(parent_sessions)
 
         # Resolve the dependency graph.
         root = cast("SessionRunner", object())  # sentinel
