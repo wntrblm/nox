@@ -5,54 +5,38 @@ Thank you for your interest in improving Nox. Nox is open-source under the
 
 Nox is hosted on [GitHub](https://github.com/wntrblm/nox).
 
-## Support, questions, and feature requests
+If you use AI to contribute, read our [AI policy](https://github.com/wntrblm/nox/blob/main/AI_POLICY.md).
 
-Feel free to file a bug or feature request on [GitHub](https://github.com/wntrblm/nox). If your question is more general or does not fit neatly into one of those categories, we also have a Nox channel on the [Winterbloom Discord server](https://discord.com/invite/UpfqghQ).
+## Support and issues
 
-You should find a permalink to the invite when you raise a new issue on GitHub.
-
-## Reporting issues
-
-File a bug on [GitHub](https://github.com/wntrblm/nox). To help us figure out what's going on, please err on the
-side of including lots of information, such as:
-
-* Operating system.
-* Python version.
-* If possible, a minimal case that can reproduce the issue.
+Use the [GitHub issue chooser](https://github.com/wntrblm/nox/issues/new/choose)
+to report a bug, request a feature, or find the invitation to the Winterbloom
+Discord server. For general questions, ask in the `#nox` channel.
 
 ## Pull requests
 
-* It's recommended to file a bug before starting work on anything. It'll allow
-  chance to talk it over with the owners and validate your approach.
-* Nox maintains 100% test coverage. All pull requests must maintain this.
-* Follow [pep8](https://pep8.org).
+* File an issue before you start work, so the maintainers can discuss your
+  approach.
+* Don't open a duplicate PR unless you explain why yours is better.
 * Update documentation and tests if relevant.
 * Ensure your changes pass Nox's tests and lint suites before pushing.
 
 ## Running tests
 
-Nox runs its own tests (it's recursive!). The best thing to do is start with
-a known-good Nox installation, e.g. from PyPI:
+Nox runs its own tests. With uv, you can run:
 
-    pip install --pre --upgrade nox
+```console
+uv run --script noxfile.py -s tests-3.12
+uv run --script noxfile.py -s lint
+uv run --script noxfile.py -l
+```
 
-To just check for lint errors, run:
+This uses the released Nox to run the sessions. The sessions test the Nox in
+your checkout. If you already have Nox installed, replace
+`uv run --script noxfile.py` with `nox`.
 
-    nox --session lint
-
-To run against a particular Python version:
-
-    nox --session tests-3.12
-    nox --session conda_tests
-    nox --session mamba_tests
-    nox --session micromamba_tests
-
-When you send a pull request the CI will handle running everything, but it is
-recommended to test as much as possible locally before pushing.
-
-You can list all possible tests with:
-
-    nox --list-sessions
+Run the tests relevant to your changes. CI checks all supported
+platforms and requires 100% combined coverage.
 
 ## Getting a sticker
 
