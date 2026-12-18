@@ -197,6 +197,10 @@ def main() -> None:
             else:
                 config[name]["change_dir"] = rel_to_cwd
 
-    output = _TEMPLATE.render(config=config, session_names=session_names(config))
+    # pyrepr writes values as Python string literals, so quotes and
+    # backslashes (e.g. in Windows paths) survive into the noxfile.
+    output = _TEMPLATE.render(
+        config=config, session_names=session_names(config), pyrepr=repr
+    )
 
     write_output_to_file(output, args.output)

@@ -379,6 +379,41 @@ def test_env_with_equals_sign_in_value(makeconfig: Callable[[str], str]) -> None
     )
 
 
+def test_env_with_quotes_and_backslashes(makeconfig: Callable[[str], str]) -> None:
+    result = makeconfig(
+        textwrap.dedent(
+            f"""
+    [tox]
+    envlist = lint
+
+    [testenv:lint]
+    basepython = python{PYTHON_VERSION}
+    setenv =
+        PYTEST_ADDOPTS=-m 'not slow'
+        WINPATH=C:\\new\\tools
+    """
+        )
+    )
+
+    compile(result, "noxfile.py", "exec")
+
+    assert (
+        result
+        == textwrap.dedent(
+            f"""
+    import nox
+
+
+    @nox.session(python='python{PYTHON_VERSION}')
+    def lint(session):
+        session.env['PYTEST_ADDOPTS'] = "-m 'not slow'"
+        session.env['WINPATH'] = 'C:\\\\new\\\\tools'
+        session.install('.')
+    """
+        ).lstrip()
+    )
+
+
 def test_chdir(makeconfig: Callable[[str], str]) -> None:
     result = makeconfig(
         textwrap.dedent(
@@ -412,7 +447,8 @@ def test_chdir(makeconfig: Callable[[str], str]) -> None:
 def test_chdir_outside_project(
     makeconfig: Callable[[str], str], tmp_path: Path
 ) -> None:
-    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    # A quote in the path must not end the generated string literal early.
+    outside = tmp_path.parent / f"{tmp_path.name}-tox's-outside"
     outside.mkdir()
     result = makeconfig(
         textwrap.dedent(
@@ -427,6 +463,8 @@ def test_chdir_outside_project(
         )
     )
 
+    compile(result, "noxfile.py", "exec")
+
     assert (
         result
         == textwrap.dedent(
@@ -437,7 +475,7 @@ def test_chdir_outside_project(
     @nox.session(python='python{PYTHON_VERSION}')
     def lint(session):
         session.install('.')
-        session.chdir('{outside}')
+        session.chdir({str(outside)!r})
     """
         ).lstrip()
     )
