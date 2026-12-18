@@ -318,6 +318,17 @@ class TestEnvVars:
 
         assert config.default_venv_backend == "uv|virtualenv"
 
+    def test_list_env_var_ignores_spaces_and_empty_entries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NOXSESSION", "test, lint,")
+        monkeypatch.setenv("NOXPYTHON", "3.11, 3.12")
+
+        config = _options.options.parse_args([])
+
+        assert config.sessions == ["test", "lint"]
+        assert config.pythons == ["3.11", "3.12"]
+
 
 class TestReuseAliasPrecedence:
     """An explicit --reuse-venv on the command line now wins over the -r/-N
