@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* Sessions can publish a string with `session.set_output()` and read outputs
+  from direct prerequisites through `session.required` in serial and parallel runs.
+
 ## 2026.10.20
 
 Parallel mode no longer prints an "experimental" banner, and sessions can check
