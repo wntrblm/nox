@@ -73,15 +73,15 @@ class Manifest:
         module_docstring: str | None = None,
     ) -> None:
         self._all_sessions: list[SessionRunner] = []
-        self._queue: list[SessionRunner] = []
         self._consumed: list[SessionRunner] = []
         self._config: NoxConfig = global_config
         self.module_docstring: str | None = module_docstring
 
-        # Create the sessions based on the provided session functions.
+        # make_session creates fresh runners, so discovery doesn't need the
+        # duplicate checks in add_session for every runner in the matrix.
         for name, func in session_functions.items():
-            for session in self.make_session(name, func):
-                self.add_session(session)
+            self._all_sessions.extend(self.make_session(name, func))
+        self._queue = self._all_sessions.copy()
 
     def __contains__(self, needle: str | SessionRunner) -> bool:
         if needle in self._queue or needle in self._consumed:
@@ -234,10 +234,10 @@ class Manifest:
         """Filter sessions by their tags.
 
         Args:
-            tags (list[str]): A list of tags which session names
-                are checked against.
+            tags (Iterable[str]): Tags to match against each session.
         """
-        self._queue = [x for x in self._queue if set(x.tags).intersection(tags)]
+        selected_tags = set(tags)
+        self._queue = [x for x in self._queue if not selected_tags.isdisjoint(x.tags)]
 
     def add_dependencies(self) -> None:
         """Add direct and recursive dependencies to the queue.

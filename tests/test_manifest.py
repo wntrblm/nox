@@ -164,6 +164,9 @@ def test_iteration() -> None:
     assert len(manifest._consumed) == 2
     assert len(manifest._queue) == 0
 
+    # Consuming the queue must not remove the discovered sessions.
+    assert list(manifest.list_all_sessions()) == [(foo, False), (bar, False)]
+
     # Continuing past the end raises StopIteration.
     with pytest.raises(StopIteration):
         next(manifest)
@@ -246,6 +249,12 @@ def test_filter_by_tags(tags: Sequence[str], session_count: int) -> None:
     assert len(manifest) == 2
     manifest.filter_by_tags(tags)
     assert len(manifest) == session_count
+
+
+def test_filter_by_tags_iterator() -> None:
+    manifest = Manifest(create_mock_sessions(), create_mock_config())
+    manifest.filter_by_tags(iter(["baz"]))
+    assert [session.name for session in manifest] == ["foo", "bar"]
 
 
 def test_list_all_sessions_with_filter() -> None:

@@ -675,9 +675,9 @@ def test_main_with_bad_session_names(
     assert session in stderr
 
 
-py310py311 = pytest.mark.skipif(
-    shutil.which("python3.10") is None or shutil.which("python3.11") is None,
-    reason="Python 3.10 and 3.11 required",
+py313py314 = pytest.mark.skipif(
+    shutil.which("python3.13") is None or shutil.which("python3.14") is None,
+    reason="Python 3.13 and 3.14 required",
 )
 
 
@@ -685,8 +685,8 @@ py310py311 = pytest.mark.skipif(
     ("sessions", "expected_order"),
     [
         (("g", "a", "d"), ("b", "c", "h", "g", "a", "e", "d")),
-        pytest.param(("m",), ("k-3.10", "k-3.11", "m"), marks=py310py311),
-        pytest.param(("n",), ("k-3.11", "n"), marks=py310py311),
+        pytest.param(("m",), ("k-3.13", "k-3.14", "m"), marks=py313py314),
+        pytest.param(("n",), ("k-3.14", "n"), marks=py313py314),
         (("v",), ("u(django='1.9')", "u(django='2.0')", "v")),
         (("w",), ("u(django='1.9')", "u(django='2.0')", "w")),
     ],

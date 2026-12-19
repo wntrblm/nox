@@ -70,6 +70,28 @@ def test_load_script_block_after_bom(tmp_path: Path) -> None:
     assert toml["dependencies"] == ["rich"]
 
 
+def test_load_script_block_with_declared_encoding(tmp_path: Path) -> None:
+    path = tmp_path / "example.py"
+    path.write_text(
+        textwrap.dedent(
+            """\
+            #!/usr/bin/env python
+            # coding: latin-1
+            # /// script
+            # dependencies = ["rich"]
+            # description = "Café"
+            # ///
+            """
+        ),
+        encoding="latin-1",
+    )
+
+    assert nox.project.load_toml(path) == {
+        "dependencies": ["rich"],
+        "description": "Café",
+    }
+
+
 def test_load_no_script_block(tmp_path: Path) -> None:
     filepath = tmp_path / "example.py"
     filepath.write_text(

@@ -256,6 +256,30 @@ def test_commands_keep_quoted_path_with_spaces(
     assert "session.run('python', '--path', '/tmp/foo bar')" in result
 
 
+@pytest.mark.parametrize("value", ["50%", "%%", "%(unrelated)s"])
+def test_tox_config_preserves_literal_percent_signs(
+    makeconfig: Callable[[str], str], value: str
+) -> None:
+    result = makeconfig(
+        textwrap.dedent(
+            f"""
+            [tox]
+            envlist = lint
+
+            [testenv:lint]
+            basepython = python{PYTHON_VERSION}
+            setenv =
+                LABEL={value}
+            commands =
+                python label.py {value}
+            """
+        )
+    )
+
+    assert f"session.env['LABEL'] = '{value}'" in result
+    assert f"session.run('python', 'label.py', '{value}')" in result
+
+
 def test_deps(makeconfig: Callable[[str], str]) -> None:
     result = makeconfig(
         textwrap.dedent(

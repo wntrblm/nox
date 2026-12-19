@@ -51,7 +51,13 @@ import sys
 import tempfile
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    CancelledError,
+    Future,
+    ThreadPoolExecutor,
+    wait,
+)
 from typing import TYPE_CHECKING
 
 from colorlog.escape_codes import parse_colors
@@ -395,43 +401,47 @@ def _read_report(path: str, session: SessionRunner, returncode: int) -> Result:
 class _Children:
     """The child processes that are running right now.
 
-    Each session's child is registered for as long as it runs, so an interrupt
-    in the main thread can stop whatever is running at that moment.
+    Shutdown closes the registry to new children and stops the children
+    that are still running.
     """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._procs: set[subprocess.Popen[bytes]] = set()
+        self._stopping = False
 
     @contextlib.contextmanager
     def spawn(
         self, argv: list[str], cwd: str | None
     ) -> Iterator[subprocess.Popen[bytes]]:
         """Start a session's child process, tracked for as long as it runs."""
-        # The context manager waits for the process and closes its pipes.
-        with subprocess.Popen(
-            argv,
-            cwd=cwd,
-            # Detach stdin so the child never sees a TTY: parallel sessions
-            # must not prompt or read from the shared terminal (they would
-            # race/hang).
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            # Own process group (POSIX) so an interrupt can stop the whole
-            # tree, including the session's own subprocesses.
-            start_new_session=(os.name == "posix"),
-        ) as proc:
-            with self._lock:
-                self._procs.add(proc)
-            try:
+        # Starting and registering a process must be atomic with shutdown.
+        with self._lock:
+            if self._stopping:
+                raise CancelledError
+            proc = subprocess.Popen(
+                argv,
+                cwd=cwd,
+                # Parallel sessions must not prompt from the shared terminal.
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                # POSIX process groups let shutdown stop the whole tree.
+                start_new_session=(os.name == "posix"),
+            )
+            self._procs.add(proc)
+
+        try:
+            # Keep the process registered while its context manager waits for it.
+            with proc:
                 yield proc
-            finally:
-                with self._lock:
-                    self._procs.discard(proc)
+        finally:
+            with self._lock:
+                self._procs.discard(proc)
 
     def stop_all(self) -> None:
         with self._lock:
+            self._stopping = True
             running = list(self._procs)
         _stop_procs(running)
 

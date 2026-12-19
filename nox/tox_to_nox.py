@@ -143,7 +143,8 @@ def main() -> None:
         encoding="utf-8",
         env={**os.environ, "PYTHONIOENCODING": "utf-8"},
     )
-    original_config = ConfigParser()
+    # tox config already resolved its values; percent signs are literal here.
+    original_config = ConfigParser(interpolation=None)
     original_config.read_string(output)
     config: dict[str, dict[str, Any]] = {}
 
