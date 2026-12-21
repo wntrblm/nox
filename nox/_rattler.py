@@ -107,7 +107,7 @@ def _gateway(*, offline: bool) -> Any:
 
 def read_spec_file(path: str | os.PathLike[str]) -> list[str]:
     """Read a conda ``--file`` style spec list: one spec per line, ``#`` comments."""
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:
         lines = (line.split("#", 1)[0].strip() for line in f)
         return [line for line in lines if line]
 
