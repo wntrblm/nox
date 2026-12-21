@@ -2311,6 +2311,22 @@ def test_rattler_parse_args(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (b"\xef\xbb\xbf# comment\nnumpy>=1.20\n", ["numpy>=1.20"]),
+        (b"\xef\xbb\xbfnumpy>=1.20\n", ["numpy>=1.20"]),
+        (b"\xef\xbb\xbf\nnumpy>=1.20\n", ["numpy>=1.20"]),
+    ],
+)
+def test_rattler_read_spec_file_strips_bom(
+    tmp_path: Path, data: bytes, expected: list[str]
+) -> None:
+    spec_file = tmp_path / "specs.txt"
+    spec_file.write_bytes(data)
+    assert nox._rattler.read_spec_file(spec_file) == expected
+
+
+@pytest.mark.parametrize(
     "args", [["-c"], ["--channel"], ["--file"], ["-c", "bioconda", "--channel"]]
 )
 def test_rattler_parse_args_missing_value(args: list[str]) -> None:
