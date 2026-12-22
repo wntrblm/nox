@@ -360,9 +360,7 @@ class Options(Generic[ConfigT]):
                 kind, _ = _analyze_type(field.type)
                 if kind == "list":
                     # "a, b" and "a,b," are cleaned up.
-                    value = [
-                        p for part in env_value.split(",") if (p := part.strip())
-                    ]
+                    value = [p for part in env_value.split(",") if (p := part.strip())]
                 else:
                     value = env_value
                 config.set_value(field.name, value, Source.ENVIRONMENT)
