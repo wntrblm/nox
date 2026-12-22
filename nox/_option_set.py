@@ -358,7 +358,11 @@ class Options(Generic[ConfigT]):
                 config.set_value(field.name, value, Source.COMMAND_LINE)
             elif option.env_var and (env_value := os.environ.get(option.env_var)):
                 kind, _ = _analyze_type(field.type)
-                value = env_value.split(",") if kind == "list" else env_value
+                if kind == "list":
+                    # "a, b" and "a,b," are cleaned up.
+                    value = [p for part in env_value.split(",") if (p := part.strip())]
+                else:
+                    value = env_value
                 config.set_value(field.name, value, Source.ENVIRONMENT)
         return config
 
