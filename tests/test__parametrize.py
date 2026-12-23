@@ -177,6 +177,26 @@ def test_parametrize_decorator_id_list() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        (
+            {"ids": ["a", "b", "c"]},
+            "parametrize has more ids or tags than parameter sets",
+        ),
+        (
+            {"tags": [["a"], ["b"], ["c"]]},
+            "parametrize has more ids or tags than parameter sets",
+        ),
+    ],
+)
+def test_parametrize_decorator_extra_ids_or_tags(
+    kwargs: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        _parametrize.parametrize_decorator("abc", [1, 2], **kwargs)
+
+
 def test_parametrize_decorator_multiple_args_as_list() -> None:
     def f() -> None:
         pass
