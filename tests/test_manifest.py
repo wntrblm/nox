@@ -596,6 +596,25 @@ def test_requires_python_alias_of_own_session(parametrize: bool) -> None:
         assert list(runner.get_direct_dependencies()) == [standalone]
 
 
+def test_requires_other_python_of_own_session_with_shared_alias() -> None:
+    manifest = Manifest(
+        {
+            "tests": Func(
+                lambda _: None, python=["3.11", "3.12"], requires=["tests-3.11"]
+            ),
+            "tests-3.11": Func(lambda _: None, python=False),
+        },
+        create_mock_config(),
+    )
+    py311, py312, standalone = manifest._queue
+    assert list(py311.get_direct_dependencies()) == [standalone]
+    assert list(py312.get_direct_dependencies()) == [py311, standalone]
+
+    manifest._queue = [py312]
+    manifest.add_dependencies()
+    assert manifest._queue == [standalone, py311, py312]
+
+
 def test_standalone_session_requires_matching_python_alias() -> None:
     @nox.parametrize("db", ["postgres", "sqlite"])
     def tests(session: nox.Session, db: str) -> None:

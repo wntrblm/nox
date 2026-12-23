@@ -1253,8 +1253,10 @@ class SessionRunner:
                 sessions = sessions_by_id[_normalize_arg(requirement)]
                 # A standalone session can share this session's Python alias. If
                 # only this session matches, keep it so the cycle is reported.
-                others = [s for s in sessions if s.name != self.name]
-                yield from others or sessions
+                if self in sessions:
+                    others = [s for s in sessions if s.name != self.name]
+                    sessions = others or sessions
+                yield from sessions
         except KeyError as exc:
             msg = f"Session not found: {requirement}"
             raise KeyError(msg) from exc
