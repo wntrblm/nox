@@ -68,6 +68,23 @@ def wrapjoin(seq: Iterable[Any]) -> str:
     return ", ".join([f"'{item}'" for item in seq])
 
 
+def _dependency_args(lines: Iterable[str]) -> Iterable[str]:
+    for line in lines:
+        if re.match(r"^(?:-r|-c|--requirement|--constraint)(?:\s|=|$)", line):
+            # Protect Windows path separators without consuming tox's escaped spaces.
+            option_line = (
+                re.sub(r"\\(?! )", lambda match: match[0] * 2, line)
+                if sys.platform == "win32"
+                else line
+            )
+            # Older tox escapes spaces even inside a quoted file name. shlex
+            # leaves those backslashes in the resulting argument.
+            yield from (arg.replace(r"\ ", " ") for arg in shlex.split(option_line))
+        else:
+            # A PEP 508 requirement can contain spaces and quoted marker values.
+            yield line
+
+
 def fixname(envname: str) -> str:
     """
     Turn a tox environment name, like ``py3.12-lint`` or ``3.12``, into a
@@ -159,12 +176,8 @@ def main() -> None:
             wrapjoin(shlex.split(c)) for c in section["commands"].strip().splitlines()
         ]
 
-        config[name]["deps"] = wrapjoin(
-            [
-                part
-                for dep in section["deps"].strip().splitlines()
-                for part in (dep.split() if dep.startswith("-r") else [dep])
-            ]
+        config[name]["deps"] = ", ".join(
+            repr(arg) for arg in _dependency_args(section["deps"].strip().splitlines())
         )
 
         for option in "skip_install", "use_develop":
