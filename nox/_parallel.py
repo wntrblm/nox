@@ -341,7 +341,7 @@ class _Node:
 
 
 def _session_selector(session: SessionRunner) -> str:
-    """Return an unambiguous ``-s`` value selecting exactly this session.
+    """Return a ``-s`` value selecting only this one of the session's runners.
 
     ``friendly_name`` can be shared by several runners: with ``--force-python``,
     parametrized sessions for different interpreters all get e.g. ``test(x=1)``
@@ -372,6 +372,7 @@ def _child_argv(
         "tags": None,
         "parallel": 1,
         "parallel_worker": True,
+        "parallel_session": session.name,
         "no_dependencies": True,
         "report": report_path,
     }

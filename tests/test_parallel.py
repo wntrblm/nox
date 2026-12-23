@@ -50,6 +50,7 @@ class FakeSession:
         *,
         allow_parallel: bool | None = True,
     ) -> None:
+        self.name = name
         self.friendly_name = name
         self.signatures = [name]
         self.envdir = f".nox/{name}"
@@ -345,7 +346,10 @@ def test_child_argv_marks_parallel_worker() -> None:
 
 def test_parallel_worker_is_internal() -> None:
     assert not hasattr(_options.NoxfileOptions(), "parallel_worker")
-    assert "--parallel-worker" not in _options.options.parser().format_help()
+    assert not hasattr(_options.NoxfileOptions(), "parallel_session")
+    help_text = _options.options.parser().format_help()
+    assert "--parallel-worker" not in help_text
+    assert "--parallel-session" not in help_text
 
 
 @pytest.mark.parametrize(
@@ -404,6 +408,65 @@ def exclusive(session):
 
     assert completed.returncode == 0, output
     assert output.count(f"parallel={expected}") == 3
+
+
+@pytest.mark.parametrize("parametrize", [False, True])
+@pytest.mark.parametrize("failing", ["tests", "standalone"])
+def test_parallel_shared_python_alias(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failing: str,
+    parametrize: bool,
+) -> None:
+    # "-s tests-3.12" selects both sessions, but each child must run only one.
+    monkeypatch.setenv("PYTHONIOENCODING", "utf-8")
+    params = '@nox.parametrize("x", [1])' if parametrize else ""
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        f"""import nox
+
+@nox.session(python="3.12", allow_parallel=True)
+{params}
+def tests(session, x=1):
+    print("RUN tests")
+    assert {failing!r} != "tests"
+
+@nox.session(name="tests-3.12", python=False, allow_parallel=True)
+{params}
+def standalone(session, x=1):
+    print("RUN standalone")
+    assert {failing!r} != "standalone"
+""",
+        encoding="utf-8",
+    )
+    report = tmp_path / "report.json"
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "nox",
+            f"--noxfile={noxfile}",
+            "--no-venv",
+            "-j2",
+            f"--report={report}",
+        ],
+        capture_output=True,
+        check=False,
+        encoding="utf-8",
+        timeout=30,
+    )
+
+    assert completed.returncode == 1, completed.stderr
+    assert completed.stdout.count("RUN tests") == 1
+    assert completed.stdout.count("RUN standalone") == 1
+    results = {
+        entry["name"]: entry["result"]
+        for entry in json.loads(report.read_text(encoding="utf-8"))["sessions"]
+    }
+    assert results == {
+        "tests": "failed" if failing == "tests" else "success",
+        "tests-3.12": "failed" if failing == "standalone" else "success",
+    }
 
 
 def test_child_argv_full() -> None:

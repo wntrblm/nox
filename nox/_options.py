@@ -673,6 +673,16 @@ class NoxConfig(NoxfileOptions):
             help=argparse.SUPPRESS,
         ),
     )
+    # Internal: the name of the session a parallel worker runs. ``--session`` is
+    # not enough, as ``tests-3.12`` can be a session or an alias of ``tests``.
+    parallel_session: str | None = attrs.field(
+        default=None,
+        metadata=opt(
+            "--parallel-session",
+            group="execution",
+            help=argparse.SUPPRESS,
+        ),
+    )
     # Wall-clock duration of a parallel run, recorded by the parallel runner
     # so the summary reports elapsed time, not the sum of session durations.
     parallel_wall_time: float | None = attrs.field(
