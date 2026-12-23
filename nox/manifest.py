@@ -74,6 +74,8 @@ class Manifest:
     ) -> None:
         self._all_sessions: list[SessionRunner] = []
         self._consumed: list[SessionRunner] = []
+        # Queued by notify() only as prerequisites, never notified by name.
+        self._implicit: set[SessionRunner] = set()
         self._config: NoxConfig = global_config
         self.module_docstring: str | None = module_docstring
 
@@ -239,8 +241,11 @@ class Manifest:
         selected_tags = set(tags)
         self._queue = [x for x in self._queue if not selected_tags.isdisjoint(x.tags)]
 
-    def add_dependencies(self) -> None:
+    def add_dependencies(self, extra_sessions: Sequence[SessionRunner] = ()) -> None:
         """Add direct and recursive dependencies to the queue.
+
+        Args:
+            extra_sessions: Sessions to schedule after the existing queue.
 
         Raises:
             KeyError: If any depended-on sessions are not found.
@@ -281,7 +286,8 @@ class Manifest:
         # Sessions without any signatures (e.g. the placeholder session created
         # when a parametrized session has an empty list of parameters) are not
         # in ``sessions_by_id``, so add any missing queued sessions to the graph.
-        for session in self._queue:
+        requested = [*self._queue, *extra_sessions]
+        for session in requested:
             dependency_graph.setdefault(
                 session, session.get_direct_dependencies(sessions_by_id)
             )
@@ -290,7 +296,7 @@ class Manifest:
         root = cast("SessionRunner", object())  # sentinel
         try:
             resolved_graph = list(
-                lazy_stable_topo_sort({**dependency_graph, root: self._queue}, root)
+                lazy_stable_topo_sort({**dependency_graph, root: requested}, root)
             )
         except CycleError as exc:
             raise CycleError(
@@ -298,10 +304,9 @@ class Manifest:
                 + " -> ".join(session.name for session in exc.args[1])
             ) from exc
 
-        # Remove fake parent sessions from the resolved graph.
-        self._queue = [
-            session for session in resolved_graph if session not in parent_sessions
-        ]
+        # Parent sessions are synthetic, and consumed sessions are already handled.
+        excluded = parent_sessions.union(self._consumed)
+        self._queue = [session for session in resolved_graph if session not in excluded]
 
     def make_session(
         self, name: str, func: Func, *, multi: bool = False
@@ -455,7 +460,8 @@ class Manifest:
         A name selects sessions the same way ``nox --session`` does, so a
         bare name of a parametrized session enqueues every parametrization.
         Sessions that are already in the queue, or have run already, are
-        not added again.
+        not added again. A session that is in the queue only as a prerequisite
+        of a notified session still takes the posargs of its first notification.
 
         Args:
             session (Union[str, ~nox.session.Session]): The session to be
@@ -469,7 +475,8 @@ class Manifest:
             bool: Whether any session was added to the queue.
 
         Raises:
-            ValueError: If the session was not found.
+            ValueError: If the session or a prerequisite was not found, or if
+                prerequisites form a cycle.
         """
         matches = [
             s
@@ -481,15 +488,27 @@ class Manifest:
             msg = f"Session {session} not found."
             raise ValueError(msg)
 
-        added = False
-        for s in matches:
-            if s in self._queue or s in self._consumed:
-                continue
-            if posargs is not None:
-                s.posargs = list(posargs)
-            self._queue.append(s)
-            added = True
-        return added
+        pending = [
+            s for s in matches if s not in self._queue and s not in self._consumed
+        ]
+        # The first explicit notification of a queued prerequisite sets its posargs.
+        promoted = [s for s in matches if s in self._queue and s in self._implicit]
+
+        if any(s.func.requires for s in pending):
+            before = {*self._queue, *pending}
+            try:
+                self.add_dependencies(pending)
+            except KeyError as exc:
+                raise ValueError(*exc.args) from exc
+            self._implicit.update(s for s in self._queue if s not in before)
+        else:
+            self._queue.extend(pending)
+        self._implicit.difference_update(promoted)
+        if posargs is not None:
+            args = list(posargs)
+            for s in (*pending, *promoted):
+                s.posargs = args.copy()
+        return bool(pending)
 
 
 class KeywordLocals(Mapping[str, bool]):

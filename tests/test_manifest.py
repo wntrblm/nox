@@ -557,6 +557,7 @@ def test_notify() -> None:
 
     notified.python = None
     notified.venv_backend = None
+    notified.requires = []
 
     # Add the sessions to the manifest.
     for session in manifest.make_session("my_session", my_session):
@@ -675,6 +676,54 @@ def test_notify_exact_signature_queues_one() -> None:
 
     assert manifest.notify("tests(django='1.9')")
     assert list(manifest._queue) == [first]
+
+
+def test_notify_missing_prerequisite_does_not_change_queue() -> None:
+    config = create_mock_config()
+    pending = Func(lambda _: None)
+    target = Func(lambda _: None, requires=["missing"])
+    manifest = Manifest({"pending": pending, "target": target}, config)
+    manifest.filter_by_name(("pending",))
+
+    with pytest.raises(ValueError, match="Session not found: missing"):
+        manifest.notify("target")
+
+    assert [s.name for s in manifest] == ["pending"]
+
+
+def test_notify_posargs_for_queued_prerequisite() -> None:
+    config = create_mock_config()
+    collect = Func(lambda _: None)
+    publish = Func(lambda _: None, requires=["collect"])
+    manifest = Manifest({"collect": collect, "publish": publish}, config)
+    manifest.filter_by_name(())
+
+    assert manifest.notify("publish", posargs=["--upload"])
+    assert manifest["collect"].posargs == config.posargs
+
+    # Already queued as a prerequisite, but this is its first explicit notify.
+    assert not manifest.notify("collect", posargs=["--fast"])
+    assert manifest["collect"].posargs == ["--fast"]
+    assert manifest["publish"].posargs == ["--upload"]
+    assert [s.name for s in manifest._queue] == ["collect", "publish"]
+
+    # Later notifications have no effect.
+    assert not manifest.notify("collect", posargs=["--slow"])
+    assert manifest["collect"].posargs == ["--fast"]
+
+
+def test_notify_posargs_ignored_after_prerequisite_ran() -> None:
+    config = create_mock_config()
+    collect = Func(lambda _: None)
+    publish = Func(lambda _: None, requires=["collect"])
+    manifest = Manifest({"collect": collect, "publish": publish}, config)
+    manifest.filter_by_name(())
+
+    assert manifest.notify("publish")
+    ran = next(manifest)
+    assert ran.name == "collect"
+    assert not manifest.notify("collect", posargs=["--fast"])
+    assert ran.posargs == config.posargs
 
 
 def test_notify_error() -> None:
