@@ -57,9 +57,11 @@ def __dir__() -> list[str]:
 
 DATA = files("nox")
 
-_TEMPLATE = jinja2.Template(
-    DATA.joinpath("tox4_to_nox.jinja2").read_text(encoding="utf-8"),
-    extensions=["jinja2.ext.do"],
+_ENV = jinja2.Environment(extensions=["jinja2.ext.do"])  # noqa: S701 (output is Python, not HTML)
+# Writes values as Python literals, so quotes and backslashes survive.
+_ENV.filters["repr"] = repr
+_TEMPLATE = _ENV.from_string(
+    DATA.joinpath("tox4_to_nox.jinja2").read_text(encoding="utf-8")
 )
 
 

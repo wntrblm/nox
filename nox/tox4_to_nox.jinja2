@@ -8,7 +8,7 @@ def {{session_names[envname]}}(session):
     {%- endif %}
     {%- set envs = envconfig.get('set_env', {}) -%}
     {%- for key, value in envs.items()|sort: %}
-    session.env['{{key}}'] = '{{value}}'
+    session.env[{{key|repr}}] = {{value|repr}}
     {%- endfor %}
 
     {%- if envconfig.deps %}
@@ -24,7 +24,7 @@ def {{session_names[envname]}}(session):
     {%- endif %}
 
     {%- if envconfig.change_dir %}
-    session.chdir('{{envconfig.change_dir}}')
+    session.chdir({{envconfig.change_dir|string|repr}})
     {%- endif %}
 
     {%- for command in envconfig.commands %}
