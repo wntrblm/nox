@@ -682,6 +682,41 @@ def test_notify_missing_prerequisite_does_not_change_queue() -> None:
     assert [s.name for s in manifest] == ["pending"]
 
 
+def test_notify_posargs_for_queued_prerequisite() -> None:
+    config = create_mock_config()
+    collect = Func(lambda _: None)
+    publish = Func(lambda _: None, requires=["collect"])
+    manifest = Manifest({"collect": collect, "publish": publish}, config)
+    manifest.filter_by_name(())
+
+    assert manifest.notify("publish", posargs=["--upload"])
+    assert manifest["collect"].posargs == config.posargs
+
+    # Already queued as a prerequisite, but this is its first explicit notify.
+    assert not manifest.notify("collect", posargs=["--fast"])
+    assert manifest["collect"].posargs == ["--fast"]
+    assert manifest["publish"].posargs == ["--upload"]
+    assert [s.name for s in manifest._queue] == ["collect", "publish"]
+
+    # Later notifications have no effect.
+    assert not manifest.notify("collect", posargs=["--slow"])
+    assert manifest["collect"].posargs == ["--fast"]
+
+
+def test_notify_posargs_ignored_after_prerequisite_ran() -> None:
+    config = create_mock_config()
+    collect = Func(lambda _: None)
+    publish = Func(lambda _: None, requires=["collect"])
+    manifest = Manifest({"collect": collect, "publish": publish}, config)
+    manifest.filter_by_name(())
+
+    assert manifest.notify("publish")
+    ran = next(manifest)
+    assert ran.name == "collect"
+    assert not manifest.notify("collect", posargs=["--fast"])
+    assert ran.posargs == config.posargs
+
+
 def test_notify_error() -> None:
     manifest = Manifest({}, create_mock_config())
     with pytest.raises(ValueError, match="Session does_not_exist not found"):

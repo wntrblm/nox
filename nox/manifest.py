@@ -75,6 +75,8 @@ class Manifest:
         self._all_sessions: list[SessionRunner] = []
         self._queue: list[SessionRunner] = []
         self._consumed: list[SessionRunner] = []
+        # Queued by notify() only as prerequisites, never notified by name.
+        self._implicit: set[SessionRunner] = set()
         self._config: NoxConfig = global_config
         self.module_docstring: str | None = module_docstring
 
@@ -458,7 +460,8 @@ class Manifest:
         A name selects sessions the same way ``nox --session`` does, so a
         bare name of a parametrized session enqueues every parametrization.
         Sessions that are already in the queue, or have run already, are
-        not added again.
+        not added again. A session that is in the queue only as a prerequisite
+        of a notified session still takes the posargs of its first notification.
 
         Args:
             session (Union[str, ~nox.session.Session]): The session to be
@@ -488,21 +491,24 @@ class Manifest:
         pending = [
             s for s in matches if s not in self._queue and s not in self._consumed
         ]
-        if not pending:
-            return False
+        # The first explicit notification of a queued prerequisite sets its posargs.
+        promoted = [s for s in matches if s in self._queue and s in self._implicit]
 
-        args = list(posargs) if posargs is not None else None
         if any(s.func.requires for s in pending):
+            before = {*self._queue, *pending}
             try:
                 self.add_dependencies(pending)
             except KeyError as exc:
                 raise ValueError(*exc.args) from exc
+            self._implicit.update(s for s in self._queue if s not in before)
         else:
             self._queue.extend(pending)
-        if args is not None:
-            for s in pending:
+        self._implicit.difference_update(promoted)
+        if posargs is not None:
+            args = list(posargs)
+            for s in (*pending, *promoted):
                 s.posargs = args.copy()
-        return True
+        return bool(pending)
 
 
 class KeywordLocals(Mapping[str, bool]):
