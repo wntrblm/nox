@@ -320,6 +320,23 @@ python-build-standalone (requires the ``[pbs]`` extra), by using
 You can also set this option with the ``NOX_DOWNLOAD_PYTHON`` environment
 variable.
 
+.. _opt-hyphenated-session-names:
+
+Shell-friendly names for parametrized sessions
+----------------------------------------------
+
+The names of parametrized sessions contain characters that most shells treat specially, such as ``(``, ``)`` and ``'``, so they have to be quoted when passed to ``-s``. With ``--hyphenated-session-names``, Nox lists them with hyphens instead::
+
+    $ nox --list --hyphenated-session-names
+    * tests-3.14-resolution-highest
+    * tests-3.14-resolution-lowest-direct
+
+    $ nox -s tests-3.14-resolution-highest --hyphenated-session-names
+
+The original names, such as ``tests-3.14(resolution='highest')``, still select the same sessions. Parameters whose hyphenated name would be the same as another parameter set's name of the same session, or would be empty, keep their original name.
+
+You can also set ``nox.options.hyphenated_session_names`` in your Noxfile, and override it from the command line with ``--no-hyphenated-session-names``.
+
 .. _opt-stop-on-first-error:
 
 Stopping if any session fails
