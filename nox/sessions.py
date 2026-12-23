@@ -1250,7 +1250,11 @@ class SessionRunner:
         requirement = ""
         try:
             for requirement in self.func.requires:
-                yield from sessions_by_id[_normalize_arg(requirement)]
+                sessions = sessions_by_id[_normalize_arg(requirement)]
+                # A standalone session can share this session's Python alias. If
+                # only this session matches, keep it so the cycle is reported.
+                others = [s for s in sessions if s.name != self.name]
+                yield from others or sessions
         except KeyError as exc:
             msg = f"Session not found: {requirement}"
             raise KeyError(msg) from exc

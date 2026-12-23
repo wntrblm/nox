@@ -23,6 +23,7 @@ import pytest
 
 import nox
 from nox._decorators import Func
+from nox._resolver import CycleError
 from nox.manifest import (
     WARN_PYTHONS_IGNORED,
     KeywordLocals,
@@ -571,6 +572,59 @@ def test_requires_matches_all_sessions_sharing_a_python_alias() -> None:
         "coverage",
     ]
     assert list(coverage.get_direct_dependencies()) == manifest._queue[:-1]
+
+
+@pytest.mark.parametrize("parametrize", [False, True])
+def test_requires_python_alias_of_own_session(parametrize: bool) -> None:
+    def tests(session: nox.Session, db: str = "") -> None:
+        pass
+
+    if parametrize:
+        tests = nox.parametrize("db", ["postgres", "sqlite"])(tests)
+
+    manifest = Manifest(
+        {
+            "tests": Func(tests, python="3.12", requires=["tests-3.12"]),
+            "tests-3.12": Func(lambda _: None, python=False),
+        },
+        create_mock_config(),
+    )
+    *runners, standalone = manifest._queue
+    manifest.add_dependencies()
+    assert manifest._queue == [standalone, *runners]
+    for runner in runners:
+        assert list(runner.get_direct_dependencies()) == [standalone]
+
+
+def test_standalone_session_requires_matching_python_alias() -> None:
+    @nox.parametrize("db", ["postgres", "sqlite"])
+    def tests(session: nox.Session, db: str) -> None:
+        pass
+
+    manifest = Manifest(
+        {
+            "tests-3.12": Func(lambda _: None, python=False, requires=["tests-3.12"]),
+            "tests": Func(tests, python="3.12"),
+        },
+        create_mock_config(),
+    )
+    standalone, *runners = manifest._queue
+    manifest.add_dependencies()
+    assert manifest._queue == [*runners, standalone]
+
+
+@pytest.mark.parametrize("requirement", ["tests", "tests-3.12"])
+def test_requires_only_own_session_is_a_cycle(requirement: str) -> None:
+    manifest = Manifest(
+        {
+            "tests": Func(
+                lambda _: None, python=["3.11", "3.12"], requires=[requirement]
+            )
+        },
+        create_mock_config(),
+    )
+    with pytest.raises(CycleError, match="tests -> tests"):
+        manifest.add_dependencies()
 
 
 def test_add_dependencies_missing_keeps_spelling() -> None:
