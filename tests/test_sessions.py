@@ -88,6 +88,34 @@ def test__normalize_path() -> None:
     )
 
 
+def test__normalize_path_specifiers() -> None:
+    envdir = "envdir"
+    normalize = nox.sessions._normalize_path
+    names = [
+        "t-3.12",
+        "t-<3.12",
+        "t-<=3.12",
+        "t->3.12",
+        "t->=3.12",
+        "t-==3.12",
+        "t-!=3.12",
+        "t-~=3.12",
+        "t-===3.12",
+    ]
+    paths = [normalize(envdir, name) for name in names]
+    assert len(set(paths)) == len(names)
+    assert paths[0] == os.path.join("envdir", "t-3-12")
+    assert paths[1] == os.path.join("envdir", "t-lt-3-12")
+    assert paths[4] == os.path.join("envdir", "t-ge-3-12")
+    assert normalize(envdir, "t->=3.11,<3.13") == os.path.join(
+        "envdir", "t-ge-3-11-lt-3-13"
+    )
+    # A single "=" (parametrized sessions) is left alone.
+    assert normalize(envdir, "tests(django='1.9')") == os.path.join(
+        "envdir", "tests-django-1-9"
+    )
+
+
 def test__normalize_path_hash() -> None:
     envdir = "d" * (100 - len("bin/pythonX.Y") - 10)
     norm_path = nox.sessions._normalize_path(envdir, "a-really-long-virtualenv-path")

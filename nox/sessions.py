@@ -102,10 +102,27 @@ def _chdir(path: str) -> Generator[None, None, None]:
         os.chdir(cwd)
 
 
+_SPECIFIER_OPERATORS = {
+    "===": "-aeq-",
+    "~=": "-compat-",
+    "==": "-eq-",
+    "!=": "-ne-",
+    "<=": "-le-",
+    ">=": "-ge-",
+    "<": "-lt-",
+    ">": "-gt-",
+}
+
+
 def _normalize_path(envdir: str, path: str) -> str:
     """Normalizes a string to be a "safe" filesystem path for a virtualenv."""
     orig_path = path
     path = unicodedata.normalize("NFKD", path).encode("ascii", "ignore").decode("ascii")
+    # Spell out version specifier operators, so that sessions like "t-<3.12"
+    # and "t->=3.12" do not end up sharing one virtualenv.
+    path = re.sub(
+        r"===|~=|==|!=|<=|>=|<|>", lambda m: _SPECIFIER_OPERATORS[m.group()], path
+    )
     path = re.sub(r"[^\w\s-]", "-", path).strip().lower()
     path = re.sub(r"[-\s]+", "-", path)
     path = path.strip("-")
