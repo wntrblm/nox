@@ -286,6 +286,25 @@ def test_get_virtualenv_interpreter_false(
     assert isinstance(venv, nox.virtualenv.ProcessEnv)
 
 
+def test_get_virtualenv_interpreter_false_backend_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        nox.virtualenv,
+        "OPTIONAL_VENVS",
+        {"conda": False, "mamba": False, "micromamba": False, "uv": False},
+    )
+    venv = nox.virtualenv.get_virtualenv(
+        "uv",
+        download_python="auto",
+        envdir=str(tmp_path),
+        reuse_existing=False,
+        interpreter=False,
+    )
+    assert isinstance(venv, nox.virtualenv.PassthroughEnv)
+
+
 def test_get_virtualenv_non_optional_fallback(
     tmp_path: Path,
 ) -> None:
