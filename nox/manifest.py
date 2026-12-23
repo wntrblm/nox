@@ -210,6 +210,10 @@ class Manifest:
             msg = f"Sessions not found: {', '.join(missing_sessions)}"
             raise KeyError(msg)
 
+    def filter_by_exact_name(self, name: str) -> None:
+        """Keep only the runners of the session with this name, ignoring signatures."""
+        self._queue = [x for x in self._queue if x.name == name]
+
     def filter_by_default(self) -> None:
         """Filter sessions in the queue based on the default flag."""
 
