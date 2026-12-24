@@ -1231,6 +1231,10 @@ def get_virtualenv(
             msg = f"Only optional backends ({sorted(optional_venvs)!r}) may have a fallback, {bk!r} is not optional."
             raise ValueError(msg)
 
+    # python=False needs no backend, so a missing one must not stop it.
+    if interpreter is False:
+        return ALL_VENVS["none"]()
+
     available = [bk for bk in backends if optional_venvs.get(bk, True)]
     if not available:
         msg = f"No backends present, looked for {backends!r}."
@@ -1247,7 +1251,7 @@ def get_virtualenv(
             f" using the {backend!r} backend instead."
         )
 
-    if backend == "none" or interpreter is False:
+    if backend == "none":
         return ALL_VENVS["none"]()
 
     return ALL_VENVS[backend](
