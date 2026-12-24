@@ -221,6 +221,8 @@ def filter_manifest(manifest: Manifest, global_config: NoxConfig) -> Manifest | 
                 logger.error("Error while collecting sessions.")
                 logger.error(exc.args[0])
                 return 3
+            if global_config.parallel_session is not None:
+                manifest.filter_by_exact_name(global_config.parallel_session)
 
     if not manifest and not global_config.list_sessions:
         print("No sessions selected. Please select a session with -s <session name>.\n")

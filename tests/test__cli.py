@@ -12,7 +12,6 @@ import typing
 from types import SimpleNamespace
 
 import packaging.requirements
-import packaging.specifiers
 import packaging.version
 import pytest
 import python_discovery
@@ -113,7 +112,7 @@ def test_version_check_mandatory_dependency_without_extras(
 ) -> None:
     """A dependency's own mandatory (markerless) requirements must be
     checked even when nothing requests an extra on it. ``nox`` unconditionally
-    requires ``packaging>=22``; pretend a too-old ``packaging`` is installed
+    requires ``packaging>=26.1``; pretend a too-old ``packaging`` is installed
     and confirm that is caught with no extras involved anywhere."""
     real_version = importlib.metadata.version
 
@@ -915,11 +914,4 @@ def test_dependencies_with_invalid_installed_version(
         lambda x: {"nox": "2024.10.09", "legacy": "1.0-foo-bar"}[x],
     )
 
-    assert not nox._cli.check_dependencies(["nox", "legacy>=1"])
-
-    # packaging 26+ returns False itself, so force the packaging<26 path
-    def raise_invalid(*args: object, **kwargs: object) -> bool:
-        raise packaging.version.InvalidVersion
-
-    monkeypatch.setattr(packaging.specifiers.SpecifierSet, "contains", raise_invalid)
     assert not nox._cli.check_dependencies(["nox", "legacy>=1"])

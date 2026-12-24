@@ -352,7 +352,8 @@ Queuing sessions
 If you want to queue up (or "notify") another session from the current one, you
 can use the ``session.notify`` function. Pass the session name string, the same
 name you would use with ``nox --session``. A bare name of a parametrized session
-queues every parametrization:
+queues every parametrization. Nox also queues their required sessions if those
+sessions haven't already run.
 
 .. code-block:: python
 
@@ -413,7 +414,6 @@ The required sessions will be stably topologically sorted and run. Parametrized
 sessions are supported. You can also get the current Python version with
 ``{python}``, though arbitrary parametrizations are not supported.
 
-
 .. code-block:: python
 
     @nox.session(python=["3.10", "3.13"])
@@ -425,6 +425,10 @@ sessions are supported. You can also get the current Python version with
     def coverage(session):
         session.install("coverage")
         session.run("coverage")
+
+If a session has multiple parameter values for one interpreter, requiring a name like
+``tests-3.10`` runs every parameterization for that interpreter. Use a full signature
+such as ``tests-3.10(backend='sqlite')`` to require a single parameterization.
 
 Testing against different and multiple Pythons
 ----------------------------------------------

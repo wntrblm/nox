@@ -57,9 +57,11 @@ def __dir__() -> list[str]:
 
 DATA = files("nox")
 
-_TEMPLATE = jinja2.Template(
-    DATA.joinpath("tox4_to_nox.jinja2").read_text(encoding="utf-8"),
-    extensions=["jinja2.ext.do"],
+_ENV = jinja2.Environment(extensions=["jinja2.ext.do"])  # noqa: S701 (output is Python, not HTML)
+# Writes values as Python literals, so quotes and backslashes survive.
+_ENV.filters["repr"] = repr
+_TEMPLATE = _ENV.from_string(
+    DATA.joinpath("tox4_to_nox.jinja2").read_text(encoding="utf-8")
 )
 
 
@@ -120,6 +122,23 @@ def _split_command(command: str) -> list[str]:
     if sys.platform == "win32":  # pragma: no cover
         return _split_windows_command(command)
     return shlex.split(command)
+
+
+def _dependency_args(lines: Iterable[str]) -> Iterable[str]:
+    for line in lines:
+        if re.match(r"^(?:-r|-c|--requirement|--constraint)(?:\s|=|$)", line):
+            # Protect Windows path separators without consuming tox's escaped spaces.
+            option_line = (
+                re.sub(r"\\(?! )", lambda match: match[0] * 2, line)
+                if sys.platform == "win32"
+                else line
+            )
+            # Older tox escapes spaces even inside a quoted file name. shlex
+            # leaves those backslashes in the resulting argument.
+            yield from (arg.replace(r"\ ", " ") for arg in shlex.split(option_line))
+        else:
+            # A PEP 508 requirement can contain spaces and quoted marker values.
+            yield line
 
 
 def fixname(envname: str) -> str:
@@ -209,17 +228,14 @@ def main() -> None:
 
         config[name]["set_env"] = set_env
 
-        config[name]["commands"] = [
-            wrapjoin(_split_command(c))
-            for c in section["commands"].strip().splitlines()
-        ]
-
-        config[name]["deps"] = wrapjoin(
-            [
-                part
-                for dep in section["deps"].strip().splitlines()
-                for part in (dep.split() if dep.startswith("-r") else [dep])
+        for phase in ("commands_pre", "commands", "commands_post"):
+            config[name][phase] = [
+                wrapjoin(_split_command(command))
+                for command in section.get(phase, "").strip().splitlines()
             ]
+
+        config[name]["deps"] = ", ".join(
+            repr(arg) for arg in _dependency_args(section["deps"].strip().splitlines())
         )
 
         for option in "skip_install", "use_develop":

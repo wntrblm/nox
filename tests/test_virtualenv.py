@@ -155,6 +155,22 @@ def test_process_env_get_env_exclude_outer() -> None:
     assert env["PATH"] == "/test/bin"
 
 
+def test_process_env_get_env_windows_path_case(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(nox.virtualenv, "_PLATFORM", "win32")
+    monkeypatch.setenv("PATH", "/outer")
+    monkeypatch.setenv("SOME_VAR", "outer")
+    penv = nox.virtualenv.PassthroughEnv(
+        bin_paths=["/test/bin"], env={"Path": "/session"}
+    )
+    env = penv._get_env({"some_var": "call"})
+    assert env["PATH"] == os.pathsep.join(["/test/bin", "/session"])
+    assert "Path" not in env
+    assert env["some_var"] == "call"
+    assert "SOME_VAR" not in env
+
+
 def test_ensure_gitignore_creates_file(tmp_path: Path) -> None:
     envdir = tmp_path.joinpath(".nox")
     location = envdir.joinpath("session")
@@ -299,6 +315,141 @@ def test_get_virtualenv_non_optional_fallback(
             envdir=str(tmp_path),
             reuse_existing=False,
         )
+
+
+@pytest.fixture
+def uv_only(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
+    """Make uv the only available optional backend, at a chosen uv version."""
+    monkeypatch.setattr(
+        nox.virtualenv,
+        "OPTIONAL_VENVS",
+        {
+            "conda": False,
+            "mamba": False,
+            "micromamba": False,
+            "rattler": False,
+            "uv": True,
+        },
+    )
+    monkeypatch.setattr(nox.virtualenv, "HAS_UV", True)
+    monkeypatch.setattr(nox.virtualenv, "UV", "uv")
+
+    def set_version(uv_version: str) -> None:
+        monkeypatch.setattr(nox.virtualenv, "UV_VERSION", version.Version(uv_version))
+
+    return set_version
+
+
+# uv lowered its minimum Python from 3.8 to 3.6 in 0.10.12.
+OLD_UV, NEW_UV = "0.10.11", "0.10.12"
+
+
+@pytest.mark.parametrize(
+    ("uv_version", "interpreter", "expected"),
+    [
+        # Below the floor: fall back.
+        (OLD_UV, "3.7", "virtualenv"),
+        (OLD_UV, "python3.7", "virtualenv"),
+        (OLD_UV, "pypy3.7", "virtualenv"),
+        (OLD_UV, "pypy-3.7", "virtualenv"),
+        (OLD_UV, "3.7t", "virtualenv"),
+        (NEW_UV, "3.5", "virtualenv"),
+        (NEW_UV, "2.7", "virtualenv"),
+        # At or above the floor: keep uv.
+        (OLD_UV, "3.8", "uv"),
+        (OLD_UV, "pypy3.10", "uv"),
+        (NEW_UV, "3.6", "uv"),
+        (NEW_UV, "3.7", "uv"),
+        # A range is rejected only if it allows nothing at or above the floor.
+        (OLD_UV, "<3.8", "virtualenv"),
+        (OLD_UV, "==3.7.*", "virtualenv"),
+        (OLD_UV, "<=3.7", "virtualenv"),
+        (NEW_UV, "<3.6", "virtualenv"),
+        (OLD_UV, ">=3.6", "uv"),
+        (OLD_UV, "<4", "uv"),
+        (NEW_UV, "==3.7.*", "uv"),
+        # No version to compare, or a range packaging can't read: leave it to uv.
+        (OLD_UV, None, "uv"),
+        (OLD_UV, "python", "uv"),
+        (OLD_UV, "~=3", "uv"),
+        (OLD_UV, "<3.12.", "uv"),
+        (OLD_UV, ">=3.6t", "uv"),
+        (OLD_UV, "<3.8t", "virtualenv"),
+    ],
+)
+def test_get_virtualenv_uv_floor(
+    tmp_path: Path,
+    uv_only: Callable[[str], None],
+    uv_version: str,
+    interpreter: str | None,
+    expected: str,
+) -> None:
+    uv_only(uv_version)
+    venv = nox.virtualenv.get_virtualenv(
+        "uv",
+        "virtualenv",
+        download_python="auto",
+        envdir=str(tmp_path),
+        reuse_existing=False,
+        interpreter=interpreter,
+    )
+    assert venv.venv_backend == expected
+
+
+def test_get_virtualenv_uv_floor_logs_the_switch(
+    tmp_path: Path,
+    uv_only: Callable[[str], None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    uv_only(OLD_UV)
+    with caplog.at_level("INFO", logger="nox"):
+        nox.virtualenv.get_virtualenv(
+            "uv",
+            "virtualenv",
+            download_python="auto",
+            envdir=str(tmp_path),
+            reuse_existing=False,
+            interpreter="3.7",
+        )
+    assert "using the 'virtualenv' backend instead" in caplog.text
+
+
+@pytest.mark.parametrize("backends", [("uv",), ("uv", "conda")])
+def test_get_virtualenv_uv_kept_without_an_available_fallback(
+    tmp_path: Path,
+    uv_only: Callable[[str], None],
+    backends: tuple[str, ...],
+) -> None:
+    """With no other available backend, uv is used and reports its own error.
+
+    In ``uv|conda`` with conda missing, conda can't take over, so uv must not be
+    skipped in favour of a "No backends present" error.
+    """
+    uv_only(OLD_UV)
+    venv = nox.virtualenv.get_virtualenv(
+        *backends,
+        download_python="auto",
+        envdir=str(tmp_path),
+        reuse_existing=False,
+        interpreter="3.7",
+    )
+    assert venv.venv_backend == "uv"
+
+
+def test_get_virtualenv_uv_floor_ignores_interpreter_false(
+    tmp_path: Path,
+    uv_only: Callable[[str], None],
+) -> None:
+    uv_only(OLD_UV)
+    venv = nox.virtualenv.get_virtualenv(
+        "uv",
+        "virtualenv",
+        download_python="auto",
+        envdir=str(tmp_path),
+        reuse_existing=False,
+        interpreter=False,
+    )
+    assert isinstance(venv, nox.virtualenv.PassthroughEnv)
 
 
 def test_condaenv_constructor_defaults(
@@ -1387,6 +1538,7 @@ def test_get_python_discovery_cache_oserror(monkeypatch: pytest.MonkeyPatch) -> 
         ("pypy<3.11", "pypy3.10"),
         ("<3.12,!=3.11.*", "3.10"),
         ("<3.14,!=3.13.*,!=3.12.*", "3.11"),
+        ("<3.14,!=3.13", "3.13"),
         ("<3.14t,!=3.13.*", "3.12t"),
         ("<3.13,<3.14t", "3.12t"),
         ("<3.1,!=3.0.*", None),
@@ -1396,6 +1548,11 @@ def test_get_python_discovery_cache_oserror(monkeypatch: pytest.MonkeyPatch) -> 
         ("<4", None),
         ("<3.0", None),
         ("!=3.12", None),
+        (">=3", "3"),
+        (">=3.11,!=3.11.*,!=3.12.*", "3.13"),
+        (">=3.11,!=3.11", "3.11"),
+        (">=3.11,<3.12,!=3.11.*", None),
+        ("pypy>=3.11t,!=3.11.*", "pypy3.12t"),
     ],
 )
 def test_concrete_install_target(spec: str, expected: str | None) -> None:
@@ -2167,6 +2324,31 @@ def test_rattler_parse_args(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="does not support the '--yes' option"):
         parse(["--yes", "six"])
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (b"\xef\xbb\xbf# comment\nnumpy>=1.20\n", ["numpy>=1.20"]),
+        (b"\xef\xbb\xbfnumpy>=1.20\n", ["numpy>=1.20"]),
+        (b"\xef\xbb\xbf\nnumpy>=1.20\n", ["numpy>=1.20"]),
+    ],
+)
+def test_rattler_read_spec_file_strips_bom(
+    tmp_path: Path, data: bytes, expected: list[str]
+) -> None:
+    spec_file = tmp_path / "specs.txt"
+    spec_file.write_bytes(data)
+    assert nox._rattler.read_spec_file(spec_file) == expected
+
+
+@pytest.mark.parametrize(
+    "args", [["-c"], ["--channel"], ["--file"], ["-c", "bioconda", "--channel"]]
+)
+def test_rattler_parse_args_missing_value(args: list[str]) -> None:
+    """A channel/file option with no value is a user error, not a crash."""
+    with pytest.raises(ValueError, match="Expected a value after the"):
+        nox.virtualenv._parse_conda_args(args)
 
 
 def test_rattler_env_create(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

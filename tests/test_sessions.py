@@ -88,6 +88,34 @@ def test__normalize_path() -> None:
     )
 
 
+def test__normalize_path_specifiers() -> None:
+    envdir = "envdir"
+    normalize = nox.sessions._normalize_path
+    names = [
+        "t-3.12",
+        "t-<3.12",
+        "t-<=3.12",
+        "t->3.12",
+        "t->=3.12",
+        "t-==3.12",
+        "t-!=3.12",
+        "t-~=3.12",
+        "t-===3.12",
+    ]
+    paths = [normalize(envdir, name) for name in names]
+    assert len(set(paths)) == len(names)
+    assert paths[0] == os.path.join("envdir", "t-3-12")
+    assert paths[1] == os.path.join("envdir", "t-lt-3-12")
+    assert paths[4] == os.path.join("envdir", "t-ge-3-12")
+    assert normalize(envdir, "t->=3.11,<3.13") == os.path.join(
+        "envdir", "t-ge-3-11-lt-3-13"
+    )
+    # A single "=" (parametrized sessions) is left alone.
+    assert normalize(envdir, "tests(django='1.9')") == os.path.join(
+        "envdir", "tests-django-1-9"
+    )
+
+
 def test__normalize_path_hash() -> None:
     envdir = "d" * (100 - len("bin/pythonX.Y") - 10)
     norm_path = nox.sessions._normalize_path(envdir, "a-really-long-virtualenv-path")
@@ -435,6 +463,48 @@ class TestSession:
         )
         assert result
         assert result.strip() == "1 3 5"
+
+    def test_run_finds_program_on_session_env_path(self, tmp_path: Path) -> None:
+        session, runner = self.make_session_and_runner()
+        runner.venv = nox.virtualenv.PassthroughEnv()
+        name = "tool.bat" if sys.platform.startswith("win") else "tool"
+        tool = tmp_path / name
+        tool.write_text(
+            "@echo custom tool\n"
+            if name.endswith(".bat")
+            else "#!/bin/sh\necho custom tool\n",
+            encoding="utf-8",
+        )
+        tool.chmod(0o700)
+        session.env["PATH"] = os.pathsep.join([str(tmp_path), os.environ["PATH"]])
+
+        result = session.run(name, silent=True)
+
+        assert result
+        assert result.strip() == "custom tool"
+
+    def test_run_finds_program_on_windows_mixed_case_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(nox.command, "_PLATFORM", "win32")
+        monkeypatch.setattr(nox.virtualenv, "_PLATFORM", "win32")
+        session, runner = self.make_session_and_runner()
+        runner.venv = nox.virtualenv.PassthroughEnv()
+        name = "tool.bat" if sys.platform.startswith("win") else "tool"
+        tool = tmp_path / name
+        tool.write_text(
+            "@echo custom tool\n"
+            if name.endswith(".bat")
+            else "#!/bin/sh\necho custom tool\n",
+            encoding="utf-8",
+        )
+        tool.chmod(0o700)
+        session.env["Path"] = os.pathsep.join([str(tmp_path), os.environ["PATH"]])
+
+        result = session.run(name, silent=True)
+
+        assert result
+        assert result.strip() == "custom tool"
 
     def test_by_default_all_invocation_env_vars_are_passed(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1534,7 +1604,9 @@ class TestSessionRunner:
 
     def test_execute_with_manifest_null_session_func(self) -> None:
         runner = self.make_runner()
-        runner.func = nox.manifest._null_session_func
+        runner.func = nox._decorators.Func(
+            nox.manifest._null_session_func_, python=False
+        )
 
         result = runner.execute()
 
