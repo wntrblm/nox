@@ -1,52 +1,36 @@
-name: 🐞 Bug Report
-description: File a bug/issue
-title: "<title>"
+name: 🐞 Bug report
+description: Report a problem with Nox
 labels:
-  - "bug"
+  - bug
 body:
+  - type: markdown
+    attributes:
+      value: |
+        If you used AI, follow our [AI policy](https://github.com/wntrblm/nox/blob/main/AI_POLICY.md).
+        If you found this problem during a bug hunt, say so in your report.
+
   - type: textarea
     attributes:
-      label: Current Behavior
-      description: A concise description of what you're experiencing.
+      label: What happened?
+      description: Describe the problem and include any error output.
     validations:
-      required: false
+      required: true
+
   - type: textarea
     attributes:
-      label: Expected Behavior
-      description: A concise description of what you expected to happen.
-    validations:
-      required: false
+      label: What did you expect?
+
   - type: textarea
     attributes:
-      label: Steps To Reproduce
-      description: Steps to reproduce the behavior.
-      placeholder: |
-        1. With this Nox session/file...
-        2. Run '...'
-        3. See error...
+      label: How can we reproduce it?
+      description: Include the command you ran and, if possible, a minimal Noxfile.
     validations:
-      required: false
+      required: true
+
   - type: textarea
     attributes:
       label: Environment
-      description: |
-        examples:
-          - **OS**: Ubuntu 24.04
-          - **Python**: 3.14.3
-          - **Nox**: 2026.04.10
       value: |
-        - OS:
-        - Python:
-        - Nox:
-      render: Markdown
-    validations:
-      required: false
-  - type: textarea
-    attributes:
-      label: Anything else?
-      description: |
-        Links? References? Anything that will give us more context about the issue you are encountering!
-
-        Tip: You can attach images or log files by clicking this area to highlight it and then dragging files in.
-    validations:
-      required: false
+        - Operating system:
+        - Python version:
+        - Nox version:
