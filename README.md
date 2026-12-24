@@ -65,7 +65,9 @@ python3 -m pip install --user nox
 ### List all sessions
 
 ```shell
-nox -l/--list
+nox -l
+# or
+nox --list
 ```
 
 ### Get help on a particular session (if it has a docstring)
@@ -83,7 +85,9 @@ nox
 ### Run a particular session
 
 ```shell
-nox -s/--session test
+nox -s test
+# or
+nox --session test
 ```
 
 Checkout the [docs](https://nox.readthedocs.io) for more! 🎉
