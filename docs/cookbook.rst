@@ -279,6 +279,84 @@ sessions. Projects that use subprocesses or pytest-xdist should also enable
 Coverage.py's `parallel mode <https://coverage.readthedocs.io/en/latest/config.html#run-parallel>`_.
 
 
+Resuming a batch after an interruption
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+What if Nox stops after a timesheet calculation finishes but before the
+next session checks the totals? A notification lasts for one invocation.
+Keep the receipt and result outside ``.nox`` so you can resume later.
+
+Here ``resume`` reads the saved revision, runs the worker only for pending
+work and passes the revision to ``verify`` with ``session.notify()``.
+For your own worker, adapt the receipt, work and status commands and the
+expected totals.
+
+.. code-block:: python
+
+    import json
+    import sys
+
+    import nox
+
+
+    def read_json(session: nox.Session, *args: str) -> dict:
+        output = session.run(sys.executable, "-EBS", *args, external=True, silent=True)
+        if output is None:
+            session.skip("Commands disabled by --install-only")
+        return json.loads(output)
+
+
+    @nox.session(python=False, default=False)
+    def resume(session: nox.Session) -> None:
+        """Finish the approved batch in this directory."""
+        receipt = read_json(session, "-m", "first_worker", "receipt")
+        revision = receipt["revision"]
+        if session.posargs and session.posargs != [revision]:
+            session.error("This directory holds a different batch")
+        if receipt["state"] == "pending":
+            session.run(
+                sys.executable, "-EBS", "run_batch.py", "work", revision, external=True
+            )
+        elif receipt["state"] != "succeeded":
+            session.error(f"Check the saved batch before continuing: {receipt['state']}")
+        session.notify("verify", posargs=[revision])
+
+
+    @nox.session(python=False, default=False)
+    def verify(session: nox.Session) -> None:
+        """Check the saved timesheet without running the worker."""
+        if len(session.posargs) != 1:
+            session.error("Pass one revision after --")
+        revision = session.posargs[0]
+        report = read_json(session, "run_batch.py", "status", revision)
+        expected = {"duplicates": 1, "minutes": 75, "totalCents": 13500}
+        if report["revision"] != revision or report.get("result") != expected:
+            session.error(f"Unexpected or incomplete timesheet for {revision}")
+        session.log(f"Verified timesheet {revision}")
+
+To try this unchanged, download and verify the `sample timesheet worker
+<https://github.com/primitivesystemsdev/examples/releases/tag/python-batch-0e1ad15e>`_.
+Use Bash or Zsh on macOS or Linux with Python 3.11 or later and SQLite.
+Extract the ZIP into a new private directory. Save the code above as
+``noxfile.py`` beside ``run_batch.py`` and change to that directory.
+Review ``first_worker/model.py``, then prepare and approve the sample once.
+
+.. code-block:: console
+
+    $ revision=$(python3 -EBS run_batch.py prepare)
+    $ echo "$revision"
+    $ python3 -EBS run_batch.py approve "$revision"
+
+Save the revision. Once the state is ``pending``, close the terminal.
+From the same directory, run ``nox -s resume`` twice, one run at a time.
+The first run calculates and verifies 75 minutes. The second only verifies.
+To check a particular batch, use ``nox -s verify -- REVISION``.
+
+Select ``resume`` alone so the notification supplies the arguments to
+``verify``. Leave ``--parallel`` and ``--no-dependencies`` off. A calculation
+interrupted before it saves its result can run again.
+
+
 Generating a matrix with GitHub Actions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
