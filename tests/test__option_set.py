@@ -284,6 +284,51 @@ class TestEnvVars:
 
         assert "'download_python' must be in" in capsys.readouterr().err
 
+    def test_invalid_default_venv_backend_is_a_clean_error(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Without a check, the typo only fails once a session creates its env."""
+        monkeypatch.setenv("NOX_DEFAULT_VENV_BACKEND", "virtulenv")
+
+        with pytest.raises(SystemExit):
+            _options.options.parse_args([])
+
+        assert "invalid venv backend 'virtulenv'" in capsys.readouterr().err
+
+    def test_default_venv_backend_chain_from_command_line(self) -> None:
+        config = _options.options.parse_args(["-db", "uv|virtualenv"])
+
+        assert config.default_venv_backend == "uv|virtualenv"
+
+    def test_invalid_venv_backend_on_command_line(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with pytest.raises(SystemExit):
+            _options.options.parse_args(["-fb", "uv|virtulenv"])
+
+        assert "invalid venv backend 'uv|virtulenv'" in capsys.readouterr().err
+
+    def test_default_venv_backend_chain_from_environment(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A "|" fallback chain is not a typo and stays accepted."""
+        monkeypatch.setenv("NOX_DEFAULT_VENV_BACKEND", "uv|virtualenv")
+
+        config = _options.options.parse_args([])
+
+        assert config.default_venv_backend == "uv|virtualenv"
+
+    def test_list_env_var_ignores_spaces_and_empty_entries(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("NOXSESSION", "test, lint,")
+        monkeypatch.setenv("NOXPYTHON", "3.11, 3.12")
+
+        config = _options.options.parse_args([])
+
+        assert config.sessions == ["test", "lint"]
+        assert config.pythons == ["3.11", "3.12"]
+
 
 class TestReuseAliasPrecedence:
     """An explicit --reuse-venv on the command line now wins over the -r/-N
@@ -358,6 +403,11 @@ class TestToArgv:
             ["--default-venv-backend", "uv", "--download-python", "never"],
             ["--force-python", "3.13", "--stop-on-first-error"],
             ["-j", "2", "--allow-parallel"],
+            ["--python"],
+            ["--extra-python"],
+            ["--force-python"],
+            ["--session"],
+            ["--tags"],
             ["-s", "test", "--", "-k", "foo", "--flag"],
         ],
     )
@@ -381,6 +431,36 @@ class TestToArgv:
         assert "--no-install" in argv
         assert argv[argv.index("--reuse-venv") :][:2] == ["--reuse-venv", "yes"]
 
+    @pytest.mark.parametrize("value", [[], ()])
+    def test_empty_list_overrides_noxfile(self, value: list[str] | tuple[()]) -> None:
+        config = _options.NoxConfig(pythons=value)
+        noxfile_config = _options.NoxfileOptions()
+        noxfile_config.pythons = ["3.99"]
+
+        rebuilt = _options.options.parse_args(to_argv(config))
+        _merge.merge_noxfile_options(rebuilt, noxfile_config)
+
+        assert rebuilt.pythons == []
+
+    @pytest.mark.parametrize(
+        ("flag", "field", "env_var"),
+        [
+            ("--python", "pythons", "NOXPYTHON"),
+            ("--extra-python", "extra_pythons", "NOXEXTRAPYTHON"),
+            ("--force-python", "force_pythons", "NOXFORCEPYTHON"),
+            ("--session", "sessions", "NOXSESSION"),
+        ],
+    )
+    def test_empty_list_overrides_environment(
+        self, monkeypatch: pytest.MonkeyPatch, flag: str, field: str, env_var: str
+    ) -> None:
+        monkeypatch.setenv(env_var, "unwanted")
+        config = _options.options.parse_args([flag])
+
+        rebuilt = _options.options.parse_args(to_argv(config))
+
+        assert getattr(rebuilt, field) == []
+
     def test_flag_pairs_always_emitted(self) -> None:
         """Environment-dependent pair defaults must be pinned for children."""
         argv = to_argv(_options.options.parse_args([]))
@@ -391,13 +471,13 @@ class TestToArgv:
         )
         assert "--verbose" in argv or "--no-verbose" in argv
 
-    def test_noxfile_only_backend_skipped(self) -> None:
-        """The "a|b" fallback syntax is not valid on the CLI, so it is not
-        forwarded; children re-derive it from the noxfile."""
+    def test_backend_chain_forwarded(self) -> None:
         config = _options.options.namespace(default_venv_backend="uv|virtualenv")
         argv = to_argv(config)
 
-        assert "--default-venv-backend" not in argv
+        assert argv[argv.index("--default-venv-backend") + 1] == "uv|virtualenv"
+        rebuilt = _options.options.parse_args(argv)
+        assert rebuilt.default_venv_backend == "uv|virtualenv"
 
     def test_posargs_last(self) -> None:
         config = _options.options.parse_args(["-v", "--", "posarg"])

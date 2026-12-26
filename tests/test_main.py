@@ -23,6 +23,7 @@ import sys
 import sysconfig
 from importlib import metadata
 from pathlib import Path
+from textwrap import dedent
 from typing import TYPE_CHECKING, Any, Literal
 from unittest import mock
 
@@ -151,18 +152,29 @@ def test_main_no_venv(
         sys_exit.assert_called_once_with(0)
 
 
-def test_main_no_venv_error() -> None:
-    # Check that --no-venv can not be set together with a non-none --force-venv-backend
-    sys.argv = [
-        sys.executable,
-        "--noxfile",
-        "noxfile.py",
-        "--force-venv-backend",
-        "conda",
-        "--no-venv",
-    ]
-    with pytest.raises(ValueError, match="You can not use"):
+def test_main_no_venv_error(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Check that --no-venv can not be set together with a non-none --force-venv-backend.
+    # Like every other cross-option conflict, this is reported as a usage error
+    # (exit code 2) rather than raised out of finalize().
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            sys.executable,
+            "--noxfile",
+            "noxfile.py",
+            "--force-venv-backend",
+            "conda",
+            "--no-venv",
+        ],
+    )
+    with pytest.raises(SystemExit) as excinfo:
         nox.main()
+    assert excinfo.value.code == 2
+    _, err = capsys.readouterr()
+    assert "You can not use `--no-venv` with a non-none `--force-venv-backend`" in err
 
 
 def test_main_param_force_python(
@@ -520,6 +532,89 @@ def run_nox(
 
 
 @pytest.mark.parametrize(
+    ("settings", "session_options", "selection"),
+    [
+        pytest.param("", ", default=False", (), id="nondefault"),
+        pytest.param("nox.options.sessions = []", "", (), id="empty-defaults"),
+        pytest.param("", "", ("--python", "not-a-python"), id="python"),
+        pytest.param("", "", ("--tags", "not-a-tag"), id="tags"),
+        pytest.param("", "", ("--keywords", "not_a_session"), id="keywords"),
+        pytest.param("", "", ("--keywords", "foo ("), id="bad-keywords"),
+        pytest.param("", "", ("-s", "typo"), id="unknown-session"),
+        pytest.param(
+            'nox.options.sessions = ["typo"]', "", (), id="unknown-default-session"
+        ),
+        pytest.param(
+            '@nox.session(requires=["missing"])\ndef lint(session): ...',
+            "",
+            (),
+            id="broken-requires",
+        ),
+        pytest.param("", "", (), id="default-control"),
+        pytest.param("", ", default=False", ("-s", "optional"), id="explicit-control"),
+    ],
+)
+def test_main_usage_filtered_sessions(
+    run_nox: Callable[..., tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    settings: str,
+    session_options: str,
+    selection: tuple[str, ...],
+) -> None:
+    monkeypatch.setattr(nox, "options", nox._options.NoxfileOptions())
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        f'''import nox
+{settings}
+
+@nox.session(venv_backend="none"{session_options})
+def optional(session):
+    """Short summary.
+
+    Detailed session instructions.
+    """
+    raise AssertionError("Usage must not execute the session")
+''',
+        encoding="utf-8",
+    )
+
+    returncode, stdout, stderr = run_nox(
+        "-f", str(noxfile), "--usage", "optional", *selection
+    )
+
+    assert returncode == 0
+    assert stdout == "Short summary.\n\nDetailed session instructions.\n"
+    assert stderr == ""
+
+
+@pytest.mark.parametrize(
+    ("session_name", "message"),
+    [("missing", "not found"), ("undocumented", "has no docstring")],
+)
+def test_main_usage_errors_with_empty_defaults(
+    run_nox: Callable[..., tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    session_name: str,
+    message: str,
+) -> None:
+    monkeypatch.setattr(nox, "options", nox._options.NoxfileOptions())
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        'import nox\n@nox.session(default=False, venv_backend="none")\n'
+        'def undocumented(session):\n    raise AssertionError("Must not execute")\n',
+        encoding="utf-8",
+    )
+
+    returncode, stdout, stderr = run_nox("-f", str(noxfile), "--usage", session_name)
+
+    assert returncode == 1
+    assert stdout == ""
+    assert f"Session {session_name} {message}." in stderr
+
+
+@pytest.mark.parametrize(
     ("normalized_name", "session"),
     [
         ("test(arg='Jane')", "test(arg='Jane')"),
@@ -581,9 +676,9 @@ def test_main_with_bad_session_names(
     assert session in stderr
 
 
-py310py311 = pytest.mark.skipif(
-    shutil.which("python3.10") is None or shutil.which("python3.11") is None,
-    reason="Python 3.10 and 3.11 required",
+py313py314 = pytest.mark.skipif(
+    shutil.which("python3.13") is None or shutil.which("python3.14") is None,
+    reason="Python 3.13 and 3.14 required",
 )
 
 
@@ -591,8 +686,8 @@ py310py311 = pytest.mark.skipif(
     ("sessions", "expected_order"),
     [
         (("g", "a", "d"), ("b", "c", "h", "g", "a", "e", "d")),
-        pytest.param(("m",), ("k-3.10", "k-3.11", "m"), marks=py310py311),
-        pytest.param(("n",), ("k-3.11", "n"), marks=py310py311),
+        pytest.param(("m",), ("k-3.13", "k-3.14", "m"), marks=py313py314),
+        pytest.param(("n",), ("k-3.14", "n"), marks=py313py314),
         (("v",), ("u(django='1.9')", "u(django='2.0')", "v")),
         (("w",), ("u(django='1.9')", "u(django='2.0')", "w")),
     ],
@@ -606,6 +701,44 @@ def test_main_requires(
     returncode, stdout, _ = run_nox(f"--noxfile={noxfile}", "--sessions", *sessions)
     assert returncode == 0
     assert tuple(stdout.rstrip("\n").split("\n")) == expected_order
+
+
+@pytest.mark.parametrize("preselected", [(), ("prepare",)])
+def test_main_notify_schedules_prerequisites(
+    run_nox: Callable[..., tuple[int, str, str]],
+    tmp_path: Path,
+    preselected: tuple[str, ...],
+) -> None:
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        dedent("""\
+            import nox
+
+            @nox.session(python=False)
+            def start(session):
+                print("start")
+                session.notify("publish", posargs=["--upload"])
+
+            @nox.session(python=False)
+            def prepare(session):
+                print("prepare")
+
+            @nox.session(python=False, requires=["prepare"])
+            def collect(session):
+                print("collect")
+
+            @nox.session(python=False, requires=["collect"])
+            def publish(session):
+                print("publish", *session.posargs)
+            """),
+        encoding="utf-8",
+    )
+    returncode, stdout, stderr = run_nox(
+        "-f", str(noxfile), "-s", *preselected, "start"
+    )
+    assert returncode == 0, stderr
+    initial = ("prepare", "start") if preselected else ("start", "prepare")
+    assert stdout.splitlines() == [*initial, "collect", "publish --upload"]
 
 
 def test_main_requires_cycle(run_nox: Callable[..., tuple[Any, Any, Any]]) -> None:
@@ -644,6 +777,47 @@ def test_main_requires_chain_fail(
     returncode, _, stderr = run_nox(f"--noxfile={noxfile}", f"--session={session}")
     assert returncode != 0
     assert "Prerequisite session r was not successful" in stderr
+
+
+def test_main_requires_parameters_for_forced_python(
+    run_nox: Callable[..., tuple[int, str, str]], tmp_path: Path
+) -> None:
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        """import nox
+
+@nox.session
+@nox.parametrize("db", ["postgres", "sqlite"])
+def tests(session, db):
+    print(session.python, db)
+    if session.python == "3.12" and db == "postgres":
+        raise AssertionError("postgres failed")
+
+@nox.session(requires=["tests-{python}"])
+def coverage(session):
+    print(session.python, "coverage")
+""",
+        encoding="utf-8",
+    )
+    returncode, stdout, stderr = run_nox(
+        f"--noxfile={noxfile}",
+        "--no-venv",
+        "-P",
+        "3.11",
+        "3.12",
+        "-s",
+        "coverage-3.11",
+        "coverage-3.12",
+    )
+    assert stdout.splitlines() == [
+        "3.11 postgres",
+        "3.11 sqlite",
+        "3.11 coverage",
+        "3.12 postgres",
+        "3.12 sqlite",
+    ]
+    assert returncode == 1
+    assert "Session coverage-3.12 aborted: Prerequisite session" in stderr
 
 
 @pytest.mark.parametrize("session", ["w", "u"])
@@ -958,6 +1132,63 @@ def test_main_color_conflict(
     assert "color" in err
 
 
+@pytest.mark.parametrize(
+    ("env_var", "color_opt", "expected"),
+    [
+        ("NO_COLOR", "--forcecolor", True),
+        ("NO_COLOR", "--force-color", True),
+        ("FORCE_COLOR", "--nocolor", False),
+        ("FORCE_COLOR", "--no-color", False),
+    ],
+)
+def test_main_color_option_overrides_env(
+    monkeypatch: pytest.MonkeyPatch, env_var: str, color_opt: str, expected: bool
+) -> None:
+    """A color flag wins over the opposite environment variable."""
+    monkeypatch.setenv(env_var, "1")
+    monkeypatch.setattr(sys, "argv", [sys.executable, color_opt])
+    with mock.patch("nox.workflow.execute") as execute:
+        execute.return_value = 0
+        with mock.patch.object(sys, "exit") as mock_exit:
+            nox.main()
+        mock_exit.assert_called_once_with(0)
+        config = execute.call_args[1]["global_config"]
+        assert config.color is expected
+
+
+def test_main_no_color_wins_over_force_color(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NO_COLOR takes precedence when FORCE_COLOR is set as well."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr(sys, "argv", [sys.executable])
+    with mock.patch("nox.workflow.execute") as execute:
+        execute.return_value = 0
+        with (
+            mock.patch("sys.stdout.isatty", return_value=True),
+            mock.patch.object(sys, "exit") as mock_exit,
+        ):
+            nox.main()
+        mock_exit.assert_called_once_with(0)
+        config = execute.call_args[1]["global_config"]
+        assert config.color is False
+
+
+def test_main_color_conflict_with_env(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Passing both flags stays an error, whatever the environment says."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.setattr(sys, "argv", [sys.executable, "--forcecolor", "--nocolor"])
+    with pytest.raises(SystemExit) as excinfo:
+        nox.main()
+    assert excinfo.value.code == 2
+    _, err = capsys.readouterr()
+    assert "Can not specify both --no-color and --force-color." in err
+
+
 def test_main_force_python(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "argv", ["nox", "--force-python=3.11"])
     with mock.patch("nox.workflow.execute", return_value=0) as execute:
@@ -978,6 +1209,46 @@ def test_main_reuse_existing_virtualenvs_no_install(
     assert config.reuse_existing_virtualenvs
     assert config.no_install
     assert config.reuse_venv == "yes"
+
+
+@pytest.mark.parametrize(
+    ("reuse_venv", "marker_survives"), [("never", False), ("always", True)]
+)
+def test_main_repeated_session_reuse_venv(
+    run_nox: Callable[..., tuple[int, str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reuse_venv: str,
+    marker_survives: bool,
+) -> None:
+    monkeypatch.setattr(nox, "options", nox._options.NoxfileOptions())
+    noxfile = tmp_path / "noxfile.py"
+    noxfile.write_text(
+        """from pathlib import Path
+
+import nox
+
+@nox.session(venv_backend="virtualenv")
+def check(session):
+    marker = Path(session.virtualenv.location) / "marker"
+    print(marker.exists())
+    marker.touch()
+""",
+        encoding="utf-8",
+    )
+
+    returncode, stdout, stderr = run_nox(
+        "-f",
+        str(noxfile),
+        "--no-dependencies",
+        f"--reuse-venv={reuse_venv}",
+        "-s",
+        "check",
+        "check",
+    )
+
+    assert returncode == 0, stderr
+    assert stdout.splitlines() == ["False", str(marker_survives)]
 
 
 @pytest.mark.parametrize(
@@ -1098,10 +1369,6 @@ def test_main_noxfile_options_reuse_venv_compat_check(
     else:
         noxfile_path = generate_noxfile_options(reuse_venv=reuse_venv)
     cmd_args += ["--noxfile", str(noxfile_path)]
-
-    # Reset nox.options
-    monkeypatch.setattr(nox._options, "noxfile_options", nox._options.NoxfileOptions())
-    monkeypatch.setattr(nox, "options", nox._options.noxfile_options)
 
     # Execute
     monkeypatch.setattr(sys, "argv", cmd_args)

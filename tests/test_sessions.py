@@ -88,6 +88,34 @@ def test__normalize_path() -> None:
     )
 
 
+def test__normalize_path_specifiers() -> None:
+    envdir = "envdir"
+    normalize = nox.sessions._normalize_path
+    names = [
+        "t-3.12",
+        "t-<3.12",
+        "t-<=3.12",
+        "t->3.12",
+        "t->=3.12",
+        "t-==3.12",
+        "t-!=3.12",
+        "t-~=3.12",
+        "t-===3.12",
+    ]
+    paths = [normalize(envdir, name) for name in names]
+    assert len(set(paths)) == len(names)
+    assert paths[0] == os.path.join("envdir", "t-3-12")
+    assert paths[1] == os.path.join("envdir", "t-lt-3-12")
+    assert paths[4] == os.path.join("envdir", "t-ge-3-12")
+    assert normalize(envdir, "t->=3.11,<3.13") == os.path.join(
+        "envdir", "t-ge-3-11-lt-3-13"
+    )
+    # A single "=" (parametrized sessions) is left alone.
+    assert normalize(envdir, "tests(django='1.9')") == os.path.join(
+        "envdir", "tests-django-1-9"
+    )
+
+
 def test__normalize_path_hash() -> None:
     envdir = "d" * (100 - len("bin/pythonX.Y") - 10)
     norm_path = nox.sessions._normalize_path(envdir, "a-really-long-virtualenv-path")
@@ -196,6 +224,51 @@ class TestSession:
 
             assert cache_dir == Path(runner.global_config.envdir).joinpath(".cache")
             assert cache_dir.is_dir()
+
+    def test_envdir_paths_after_chdir(self, tmp_path: Path) -> None:
+        session, runner = self.make_session_and_runner()
+        runner.global_config.noxfile = str(tmp_path / "noxfile.py")
+        runner.global_config.envdir = ".nox"
+        docs = tmp_path / "docs"
+        docs.mkdir()
+        envdir = tmp_path.resolve() / ".nox"
+
+        with session.chdir(docs):
+            assert session.env_dir == envdir / "test"
+            assert session.cache_dir == envdir / ".cache"
+            assert session.create_tmp() == os.fspath(envdir / "test" / "tmp")
+            assert session.env["TMPDIR"] == os.fspath(envdir / "test" / "tmp")
+
+        assert not (docs / ".nox").exists()
+
+    def test_absolute_envdir_after_chdir(self, tmp_path: Path) -> None:
+        session, runner = self.make_session_and_runner()
+        runner.global_config.noxfile = str(tmp_path / "noxfile.py")
+        envdir = tmp_path / "elsewhere" / ".nox"
+        runner.global_config.envdir = Path(envdir)
+        docs = tmp_path / "docs"
+        docs.mkdir()
+
+        with session.chdir(docs):
+            assert session.env_dir == envdir / "test"
+            assert session.cache_dir == envdir / ".cache"
+            assert session.create_tmp() == os.fspath(envdir / "test" / "tmp")
+
+    def test_relative_noxfile_after_chdir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        session, runner = self.make_session_and_runner()
+        monkeypatch.chdir(tmp_path)
+        runner.global_config.noxfile = "noxfile.py"
+        runner.global_config.envdir = ".nox"
+        assert runner.start_dir == os.path.realpath(tmp_path)
+        docs = tmp_path / "docs"
+        docs.mkdir()
+
+        with session.chdir(docs):
+            assert session.cache_dir == tmp_path.resolve() / ".nox" / ".cache"
+
+        assert not (docs / ".nox").exists()
 
     def test_no_bin_paths(self) -> None:
         session, runner = self.make_session_and_runner()
@@ -390,6 +463,48 @@ class TestSession:
         )
         assert result
         assert result.strip() == "1 3 5"
+
+    def test_run_finds_program_on_session_env_path(self, tmp_path: Path) -> None:
+        session, runner = self.make_session_and_runner()
+        runner.venv = nox.virtualenv.PassthroughEnv()
+        name = "tool.bat" if sys.platform.startswith("win") else "tool"
+        tool = tmp_path / name
+        tool.write_text(
+            "@echo custom tool\n"
+            if name.endswith(".bat")
+            else "#!/bin/sh\necho custom tool\n",
+            encoding="utf-8",
+        )
+        tool.chmod(0o700)
+        session.env["PATH"] = os.pathsep.join([str(tmp_path), os.environ["PATH"]])
+
+        result = session.run(name, silent=True)
+
+        assert result
+        assert result.strip() == "custom tool"
+
+    def test_run_finds_program_on_windows_mixed_case_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(nox.command, "_PLATFORM", "win32")
+        monkeypatch.setattr(nox.virtualenv, "_PLATFORM", "win32")
+        session, runner = self.make_session_and_runner()
+        runner.venv = nox.virtualenv.PassthroughEnv()
+        name = "tool.bat" if sys.platform.startswith("win") else "tool"
+        tool = tmp_path / name
+        tool.write_text(
+            "@echo custom tool\n"
+            if name.endswith(".bat")
+            else "#!/bin/sh\necho custom tool\n",
+            encoding="utf-8",
+        )
+        tool.chmod(0o700)
+        session.env["Path"] = os.pathsep.join([str(tmp_path), os.environ["PATH"]])
+
+        result = session.run(name, silent=True)
+
+        assert result
+        assert result.strip() == "custom tool"
 
     def test_by_default_all_invocation_env_vars_are_passed(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1121,6 +1236,18 @@ class TestSession:
                 "cowsay",
             )
 
+        # nox[uv] on Windows finds the bundled uv.exe
+        monkeypatch.setattr(nox.virtualenv, "UV", "/some/uv.exe")
+        with mock.patch.object(nox.command, "run", autospec=True) as run:
+            session.run("uvx", "cowsay")
+            run.assert_called_once()
+
+            ((call_args,), _) = run.call_args
+            assert call_args == (
+                "/some/uvx.exe",
+                "cowsay",
+            )
+
         # user installs uv in the session venv
         monkeypatch.setattr(
             shutil, "which", lambda x, path="": path + "/uv" if x == "uv" else None
@@ -1162,6 +1289,12 @@ class TestSession:
 
 
 class TestSessionRunner:
+    @pytest.fixture(autouse=True)
+    def _isolate_envdir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        # make_runner puts envdir next to a noxfile in the cwd; some tests
+        # create a real venv there, which races under xdist.
+        monkeypatch.chdir(tmp_path)
+
     def make_runner(self) -> nox.sessions.SessionRunner:
         func = mock.Mock()
         func.python = None
@@ -1268,6 +1401,16 @@ class TestSessionRunner:
 
         assert isinstance(runner.venv, nox.virtualenv.ProcessEnv)
 
+    def test__create_venv_only_once(self) -> None:
+        runner = self.make_runner()
+        runner.func.python = False
+
+        runner._create_venv()
+        venv = runner.venv
+        runner._create_venv()
+
+        assert runner.venv is venv
+
     @mock.patch("nox.virtualenv.VirtualEnv.create", autospec=True)
     def test__create_venv(self, create: mock.Mock) -> None:
         runner = self.make_runner()
@@ -1316,6 +1459,18 @@ class TestSessionRunner:
         assert isinstance(runner.venv, expected_backend)
         assert runner.venv.interpreter == "coolpython"
         assert runner.venv.reuse_existing is True
+
+    @pytest.mark.parametrize("verbose", [False, True])
+    def test__create_venv_verbose(self, *, verbose: bool) -> None:
+        # ``--verbose`` logs the command that creates the virtualenv.
+        runner = self.make_runner()
+        runner.global_config.verbose = verbose
+
+        with mock.patch("nox.virtualenv.nox.command.run") as run:
+            runner._create_venv()
+
+        _args, kwargs = run.call_args
+        assert kwargs["log"] is verbose
 
     def test__create_venv_unexpected_venv_backend(self) -> None:
         runner = self.make_runner()
@@ -1449,7 +1604,9 @@ class TestSessionRunner:
 
     def test_execute_with_manifest_null_session_func(self) -> None:
         runner = self.make_runner()
-        runner.func = nox.manifest._null_session_func
+        runner.func = nox._decorators.Func(
+            nox.manifest._null_session_func_, python=False
+        )
 
         result = runner.execute()
 

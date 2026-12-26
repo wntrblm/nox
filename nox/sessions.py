@@ -19,6 +19,7 @@ __lazy_modules__ = {
     "hashlib",
     "humanize",
     "inspect",
+    "nox.command",
     "nox.logger",
     "nox.virtualenv",
     "pathlib",
@@ -28,8 +29,9 @@ __lazy_modules__ = {
 }
 
 import contextlib
-import datetime
+import datetime as dt
 import enum
+import functools
 import hashlib
 import inspect
 import os
@@ -79,7 +81,7 @@ if typing.TYPE_CHECKING:
     from nox.command import ExternalType
     from nox.manifest import Manifest
 
-__all__ = ["Result", "Session", "SessionRunner", "Status", "nox"]
+__all__ = ["EnvRunner", "Result", "Session", "SessionRunner", "Status", "nox"]
 
 
 def __dir__() -> list[str]:
@@ -100,10 +102,27 @@ def _chdir(path: str) -> Generator[None, None, None]:
         os.chdir(cwd)
 
 
+_SPECIFIER_OPERATORS = {
+    "===": "-aeq-",
+    "~=": "-compat-",
+    "==": "-eq-",
+    "!=": "-ne-",
+    "<=": "-le-",
+    ">=": "-ge-",
+    "<": "-lt-",
+    ">": "-gt-",
+}
+
+
 def _normalize_path(envdir: str, path: str) -> str:
     """Normalizes a string to be a "safe" filesystem path for a virtualenv."""
     orig_path = path
     path = unicodedata.normalize("NFKD", path).encode("ascii", "ignore").decode("ascii")
+    # Spell out version specifier operators, so that sessions like "t-<3.12"
+    # and "t->=3.12" do not end up sharing one virtualenv.
+    path = re.sub(
+        r"===|~=|==|!=|<=|>=|<|>", lambda m: _SPECIFIER_OPERATORS[m.group()], path
+    )
     path = re.sub(r"[^\w\s-]", "-", path).strip().lower()
     path = re.sub(r"[-\s]+", "-", path)
     path = path.strip("-")
@@ -198,7 +217,7 @@ class Session:
     @property
     def env_dir(self) -> pathlib.Path:
         """The path to the environment of this session."""
-        return pathlib.Path(self._runner.envdir)
+        return self._in_noxfile_dir(self._runner.envdir)
 
     @property
     def posargs(self) -> list[str]:
@@ -243,17 +262,26 @@ class Session:
 
     def create_tmp(self) -> str:
         """Create, and return, a temporary directory."""
-        tmpdir = os.path.join(self._runner.envdir, "tmp")
+        tmpdir = os.fspath(self._in_noxfile_dir(self._runner.envdir, "tmp"))
         os.makedirs(tmpdir, exist_ok=True)
-        self.env["TMPDIR"] = os.path.abspath(tmpdir)
+        self.env["TMPDIR"] = tmpdir
         return tmpdir
 
     @property
     def cache_dir(self) -> pathlib.Path:
         """Create and return a 'shared cache' directory to be used across sessions."""
-        path = pathlib.Path(self._runner.global_config.envdir).joinpath(".cache")
+        path = self._in_noxfile_dir(self._runner.global_config.envdir, ".cache")
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+    def _in_noxfile_dir(self, *parts: str | os.PathLike[str]) -> pathlib.Path:
+        """Resolve a path the way it was resolved when the session started.
+
+        A relative ``--envdir`` (``.nox`` by default) lives in the session's
+        start directory, so anchor to it to keep these paths right after
+        :meth:`chdir`.
+        """
+        return pathlib.Path(self._runner.start_dir, *parts)
 
     @property
     def interactive(self) -> bool:
@@ -680,7 +708,7 @@ class Session:
             ):
                 args = (nox.virtualenv.UV, *args[1:])
             elif args[0] == "uvx" and shutil.which("uvx", path=self.bin) is None:
-                args = (f"{nox.virtualenv.UV}x", *args[1:])
+                args = (nox.virtualenv.uvx_path(nox.virtualenv.UV), *args[1:])
 
         # Combine the env argument with our virtualenv's env vars.
         env = self.virtualenv._get_env(env or {}, include_outer_env=include_outer_env)
@@ -954,9 +982,12 @@ class Session:
         Args:
             target (str): The session name to notify, as used for ``nox -s``.
                 Passing the decorated function object is not currently
-                supported.
+                supported. For a session without a custom name, you can
+                pass the decorated function's ``__name__`` instead.
+                A bare name of a parametrized session queues every
+                parametrization, the same as ``nox -s``.
             posargs (Optional[Iterable[str]]): If given, sets the positional
-                arguments *only* for the queued session. Otherwise, the
+                arguments *only* for the queued sessions. Otherwise, the
                 standard globally available positional arguments will be
                 used instead.
 
@@ -1065,6 +1096,62 @@ def resolve_reuse_existing_venv(global_config: NoxConfig, func: Func) -> bool:
     )
 
 
+class EnvRunner:
+    """Owns one virtualenv and creates it for the session that runs in it.
+
+    Args:
+        name: The name of the virtualenv, used for its directory.
+        func: Supplies the interpreter and virtualenv settings.
+        global_config: The global configuration.
+    """
+
+    def __init__(self, name: str, func: Func, global_config: NoxConfig) -> None:
+        self.name = name
+        self.func = func
+        self.global_config = global_config
+        self.venv: ProcessEnv | None = None
+        self._ensured = False
+
+    @property
+    def envdir(self) -> str:
+        return _normalize_path(os.fspath(self.global_config.envdir), self.name)
+
+    @property
+    def ensured(self) -> bool:
+        return self._ensured
+
+    def ensure(self) -> None:
+        """Create the virtualenv if this runner hasn't already done so."""
+        if self._ensured:
+            return
+        self._create_venv()
+        self._ensured = True
+
+    def _create_venv(self) -> None:
+        self.venv = get_virtualenv(
+            *resolve_venv_backends(self.global_config, self.func),
+            download_python=resolve_download_python(self.global_config, self.func),
+            envdir=self.envdir,
+            reuse_existing=self.reuse_existing_venv(),
+            interpreter=self.func.python,
+            venv_params=self.func.venv_params,
+            verbose=self.global_config.verbose,
+        )
+
+        self.venv.create()
+
+    def reuse_existing_venv(self) -> bool:
+        """
+        Determines whether to reuse an existing virtual environment.
+
+        See :func:`resolve_reuse_existing_venv` for the decision matrix.
+
+        Returns:
+            bool: True if the existing virtual environment should be reused, False otherwise.
+        """
+        return resolve_reuse_existing_venv(self.global_config, self.func)
+
+
 class SessionRunner:
     def __init__(
         self,
@@ -1081,7 +1168,7 @@ class SessionRunner:
         self.func = func
         self.global_config = global_config
         self.manifest = manifest
-        self.venv: ProcessEnv | None = None
+        self.env_runner = EnvRunner(self.friendly_name, func, global_config)
         self.posargs: list[str] = list(global_config.posargs)
         self.result: Result | None = None
         self.multi = multi
@@ -1093,6 +1180,14 @@ class SessionRunner:
         return (
             f"<{self.__class__.__name__} {self.name}: {self.signatures!r} {self.multi}>"
         )
+
+    @functools.cached_property
+    def start_dir(self) -> str:
+        """The directory the session runs in, the Noxfile's directory.
+
+        Cached so a relative Noxfile path keeps its meaning after a chdir.
+        """
+        return os.path.realpath(os.path.dirname(self.global_config.noxfile))
 
     @property
     def description(self) -> str | None:
@@ -1121,23 +1216,26 @@ class SessionRunner:
         return self.func.tags
 
     @property
+    def venv(self) -> ProcessEnv | None:
+        return self.env_runner.venv
+
+    @venv.setter
+    def venv(self, value: ProcessEnv | None) -> None:
+        self.env_runner.venv = value
+
+    @property
     def envdir(self) -> str:
-        return _normalize_path(os.fspath(self.global_config.envdir), self.friendly_name)
+        return self.env_runner.envdir
 
     def get_direct_dependencies(
-        self, sessions_by_id: Mapping[str, SessionRunner] | None = None
+        self, sessions_by_id: Mapping[str, Sequence[SessionRunner]] | None = None
     ) -> Iterator[SessionRunner]:
         """Yields the sessions of the session's direct dependencies.
 
         Args:
-            sessions_by_id (Mapping[str, ~nox.sessions.SessionRunner] | None): An
-                optional mapping from both dependency signatures and names to
-                corresponding ``SessionRunner``s. If this is not provided,
-                ``self.manifest.all_sessions_by_signature`` will be used to find the
-                sessions corresponding to signatures in ``self.func.requires``, and
-                non-signature names (i.e. names of sessions that were parameterized with
-                multiple Pythons) in ``self.func.requires`` will be resolved via
-                ``self.manifest.parametrized_sessions_by_name``.
+            sessions_by_id: Optional mapping from each normalized dependency name
+                or signature to the matching runners. Defaults to the manifest's
+                mapping.
 
         Returns:
             Iterator[~nox.session.SessionRunner]
@@ -1145,45 +1243,30 @@ class SessionRunner:
         Raises:
             KeyError: If a dependency's session could not be found.
         """
+        from nox.manifest import _normalize_arg  # noqa: PLC0415
+
+        if sessions_by_id is None:
+            sessions_by_id = self.manifest.sessions_by_dependency()
+        requirement = ""
         try:
-            if sessions_by_id is None:
-                sessions_by_signature = self.manifest.all_sessions_by_signature
-                parametrized_sessions_by_name = (
-                    self.manifest.parametrized_sessions_by_name
-                )
-                for requirement in self.func.requires:
-                    if requirement in sessions_by_signature:
-                        yield sessions_by_signature[requirement]
-                    else:
-                        yield from parametrized_sessions_by_name[requirement]
-            else:
-                yield from map(sessions_by_id.__getitem__, self.func.requires)
+            for requirement in self.func.requires:
+                sessions = sessions_by_id[_normalize_arg(requirement)]
+                # A standalone session can share this session's Python alias. If
+                # only this session matches, keep it so the cycle is reported.
+                if self in sessions:
+                    others = [s for s in sessions if s.name != self.name]
+                    sessions = others or sessions
+                yield from sessions
         except KeyError as exc:
-            msg = f"Session not found: {exc.args[0]}"
+            msg = f"Session not found: {requirement}"
             raise KeyError(msg) from exc
 
     def _create_venv(self) -> None:
-        self.venv = get_virtualenv(
-            *resolve_venv_backends(self.global_config, self.func),
-            download_python=resolve_download_python(self.global_config, self.func),
-            envdir=self.envdir,
-            reuse_existing=self.reuse_existing_venv(),
-            interpreter=self.func.python,
-            venv_params=self.func.venv_params,
-        )
-
-        self.venv.create()
+        self.env_runner.ensure()
 
     def reuse_existing_venv(self) -> bool:
-        """
-        Determines whether to reuse an existing virtual environment.
-
-        See :func:`resolve_reuse_existing_venv` for the decision matrix.
-
-        Returns:
-            bool: True if the existing virtual environment should be reused, False otherwise.
-        """
-        return resolve_reuse_existing_venv(self.global_config, self.func)
+        """See :meth:`EnvRunner.reuse_existing_venv`."""
+        return self.env_runner.reuse_existing_venv()
 
     def execute(self) -> Result:
         logger.session_info(f"Running session {self.friendly_name}")
@@ -1198,9 +1281,11 @@ class SessionRunner:
 
         start = time.perf_counter()
         try:
-            cwd = os.path.realpath(os.path.dirname(self.global_config.noxfile))
-
-            with _chdir(cwd):
+            with _chdir(self.start_dir):
+                if self.env_runner.ensured:
+                    self.env_runner = EnvRunner(
+                        self.friendly_name, self.func, self.global_config
+                    )
                 self._create_venv()
                 session = Session(self)
                 session.env["NOX_CURRENT_SESSION"] = session.name
@@ -1265,7 +1350,7 @@ class SessionRunner:
 
 
 def _duration_str(seconds: float, text: str) -> str:
-    time_str = humanize.naturaldelta(datetime.timedelta(seconds=seconds))
+    time_str = humanize.naturaldelta(dt.timedelta(seconds=seconds))
 
     # Might be "a moment" if short, return empty string in that case
     if time_str == "a moment":

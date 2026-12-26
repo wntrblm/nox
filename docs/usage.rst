@@ -114,11 +114,14 @@ If you have a :ref:`parametrized <parametrized>` session such as:
 
 .. code-block:: python
 
+    import nox
+
+    @nox.session
     @nox.parametrize('django', ['1.9', '2.0'])
     def tests(session, django):
         ...
 
-Then running ``nox --session tests`` will actually run all parametrized versions of the session. If you want the run the session with a particular set of parametrized arguments, you can specify them with the session name:
+Running ``nox --session tests`` runs both versions of the session. To run just one, include the parameter value in the session name:
 
 .. code-block:: console
 
@@ -169,7 +172,12 @@ Note that using this option does not change the backend for sessions where ``ven
    as ``uv pip`` is used to install programs instead. If you need to manually
    interact with pip, you should install it with ``session.install("pip")``.
 
-Backends that could be missing (``uv``, ``conda``, ``mamba``, ``micromamba``, and ``rattler``) can have a fallback using ``|``, such as ``uv|virtualenv`` or ``micromamba|mamba|conda``. This will use the first item that is available on the users system.
+Backends that could be missing (``uv``, ``conda``, ``mamba``, ``micromamba``, and ``rattler``) can have a fallback using ``|``, such as ``uv|virtualenv`` or ``micromamba|mamba|conda``. This will use the first item that is available on the user’s system. An available backend is also skipped, when a later one is available, if it is known to reject the session's Python: ``uv`` cannot create environments for Python older than 3.6 (3.8 before uv 0.10.12), so ``uv|virtualenv`` uses ``virtualenv`` for those sessions.
+
+Quote the fallback chain on the command line so the shell passes it as one
+argument instead of treating ``|`` as a pipeline::
+
+    nox --default-venv-backend "uv|virtualenv"
 
 If you need to check to see which backend was selected, you can access it via
 ``session.venv_backend`` in your noxfile.
@@ -216,7 +224,7 @@ advantageous to reuse the virtualenvs between runs.  Use ``-r`` or
     nox --reuse-venv=yes # preferred
 
 If the Noxfile sets ``nox.options.reuse_existing_virtualenvs``, you can override the Noxfile setting from the command line by using ``--no-reuse-existing-virtualenvs``.
-Similarly you can override ``nox.options.reuse_venvs`` from the Noxfile via the command line by using ``--reuse-venv=yes|no|always|never``.
+Similarly you can override ``nox.options.reuse_venv`` from the Noxfile via the command line by using ``--reuse-venv=yes|no|always|never``.
 
 .. note::
 
@@ -335,12 +343,12 @@ Running sessions in parallel
 By default Nox runs sessions one at a time. Use ``-j`` / ``--parallel`` to run
 independent sessions concurrently, each in its own subprocess::
 
-    nox --parallel auto   # one session per CPU
+    nox --parallel auto   # one session per available CPU
     nox -j 4              # at most four sessions at once
 
-The value is a positive integer or ``auto`` (the number of CPUs). The default
-is ``1`` (sequential). The environment variable ``NOX_PARALLEL`` and
-``nox.options.parallel`` in the Noxfile are also honored.
+The value is a positive integer or ``auto`` (the number of CPUs available to
+the process). The default is ``1`` (sequential). The environment variable
+``NOX_PARALLEL`` and ``nox.options.parallel`` in the Noxfile are also honored.
 
 Parallel execution is opt-in per session: only sessions declared with
 ``allow_parallel=True`` may run at the same time::
@@ -510,6 +518,7 @@ set, Nox will output in plaintext. If this is not set, and ``FORCE_COLOR`` is
 present, color will be forced.
 
 You can manually control Nox's output using the ``--nocolor`` and ``--forcecolor`` flags.
+A flag takes precedence over both environment variables.
 
 For example, this will always output colorful logs:
 

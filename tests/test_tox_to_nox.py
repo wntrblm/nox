@@ -16,12 +16,16 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+
+from nox import registry, tasks
+from nox._options import NoxConfig
 
 # Jinja2 might be missing
 tox_to_nox = pytest.importorskip("nox.tox_to_nox")
@@ -38,6 +42,11 @@ PYTHON_VERSION_NODOT = PYTHON_VERSION.replace(".", "")
 
 @pytest.fixture
 def makeconfig(tmp_path: Path) -> Callable[[str], str]:
+    # Without a project file, tox reports "package = skip" for every env.
+    tmp_path.joinpath("pyproject.toml").write_text(
+        '[project]\nname = "example"\nversion = "0.1"\n', encoding="utf-8"
+    )
+
     def makeconfig(toxini_content: str) -> str:
         tmp_path.joinpath("tox.ini").write_text(toxini_content, encoding="utf-8")
         old = Path.cwd().resolve()
@@ -90,6 +99,8 @@ def test_skipinstall(makeconfig: Callable[[str], str]) -> None:
         )
     )
 
+    compile(result, "noxfile.py", "exec")
+
     assert (
         result
         == textwrap.dedent(
@@ -99,6 +110,7 @@ def test_skipinstall(makeconfig: Callable[[str], str]) -> None:
 
     @nox.session(python='python{PYTHON_VERSION}')
     def py{PYTHON_VERSION_NODOT}(session):
+        pass
     """
         ).lstrip()
     )
@@ -113,6 +125,63 @@ def test_usedevelop(makeconfig: Callable[[str], str]) -> None:
 
     [testenv]
     usedevelop = True
+    """
+        )
+    )
+
+    assert (
+        result
+        == textwrap.dedent(
+            f"""
+    import nox
+
+
+    @nox.session(python='python{PYTHON_VERSION}')
+    def py{PYTHON_VERSION_NODOT}(session):
+        session.install('-e', '.')
+    """
+        ).lstrip()
+    )
+
+
+def test_skipsdist(makeconfig: Callable[[str], str]) -> None:
+    result = makeconfig(
+        textwrap.dedent(
+            f"""
+    [tox]
+    skipsdist = True
+    envlist = py{PYTHON_VERSION_NODOT}
+
+    [testenv]
+    deps = six
+    """
+        )
+    )
+
+    assert (
+        result
+        == textwrap.dedent(
+            f"""
+    import nox
+
+
+    @nox.session(python='python{PYTHON_VERSION}')
+    def py{PYTHON_VERSION_NODOT}(session):
+        session.install('six')
+    """
+        ).lstrip()
+    )
+
+
+def test_package_editable(makeconfig: Callable[[str], str]) -> None:
+    result = makeconfig(
+        textwrap.dedent(
+            f"""
+    [tox]
+    envlist = py{PYTHON_VERSION_NODOT}
+
+    [testenv]
+    package = editable
     """
         )
     )
@@ -186,6 +255,86 @@ def test_commands_keep_quoted_path_with_spaces(
     )
 
     assert "session.run('python', '--path', '/tmp/foo bar')" in result
+
+
+@pytest.mark.parametrize("value", ["50%", "%%", "%(unrelated)s"])
+def test_tox_config_preserves_literal_percent_signs(
+    makeconfig: Callable[[str], str], value: str
+) -> None:
+    result = makeconfig(
+        textwrap.dedent(
+            f"""
+            [tox]
+            envlist = lint
+
+            [testenv:lint]
+            basepython = python{PYTHON_VERSION}
+            setenv =
+                LABEL={value}
+            commands =
+                python label.py {value}
+            """
+        )
+    )
+
+    assert f"session.env['LABEL'] = '{value}'" in result
+    assert f"session.run('python', 'label.py', '{value}')" in result
+
+
+@pytest.mark.parametrize(
+    ("pre_exit", "main_exit", "expected_phases"),
+    [
+        pytest.param(0, 0, ["pre", "main", "post"], id="success"),
+        pytest.param(0, 1, ["pre", "main", "post"], id="main-fails"),
+        pytest.param(1, 0, ["pre", "post"], id="setup-fails"),
+        pytest.param(None, None, ["post"], id="cleanup-only"),
+    ],
+)
+def test_runs_converted_command_phases(
+    makeconfig: Callable[[str], str],
+    tmp_path: Path,
+    pre_exit: int | None,
+    main_exit: int | None,
+    expected_phases: list[str],
+) -> None:
+    tmp_path.joinpath("phase.py").write_text(
+        "import sys\n"
+        'with open("commands.log", "a", encoding="utf-8") as log:\n'
+        "    print(sys.argv[1], file=log)\n"
+        "sys.exit(int(sys.argv[2]))\n",
+        encoding="utf-8",
+    )
+    command_pre = "" if pre_exit is None else f"python phase.py pre {pre_exit}"
+    command_main = "" if main_exit is None else f"python phase.py main {main_exit}"
+    makeconfig(
+        textwrap.dedent(
+            f"""
+            [tox]
+            envlist = phases
+
+            [testenv:phases]
+            basepython = python{PYTHON_VERSION}
+            package = skip
+            commands_pre = {command_pre}
+            commands = {command_main}
+            commands_post = python phase.py post 0
+            """
+        )
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-m", "nox", "--no-venv", "-s", "phases"],
+        cwd=tmp_path,
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+
+    assert result.returncode == (1 if pre_exit or main_exit else 0), result.stderr
+    assert (
+        tmp_path.joinpath("commands.log").read_text(encoding="utf-8").splitlines()
+        == expected_phases
+    )
 
 
 def test_deps(makeconfig: Callable[[str], str]) -> None:
@@ -287,6 +436,41 @@ def test_env_with_equals_sign_in_value(makeconfig: Callable[[str], str]) -> None
     )
 
 
+def test_env_with_quotes_and_backslashes(makeconfig: Callable[[str], str]) -> None:
+    result = makeconfig(
+        textwrap.dedent(
+            f"""
+    [tox]
+    envlist = lint
+
+    [testenv:lint]
+    basepython = python{PYTHON_VERSION}
+    setenv =
+        PYTEST_ADDOPTS=-m 'not slow'
+        WINPATH=C:\\new\\tools
+    """
+        )
+    )
+
+    compile(result, "noxfile.py", "exec")
+
+    assert (
+        result
+        == textwrap.dedent(
+            f"""
+    import nox
+
+
+    @nox.session(python='python{PYTHON_VERSION}')
+    def lint(session):
+        session.env['PYTEST_ADDOPTS'] = "-m 'not slow'"
+        session.env['WINPATH'] = 'C:\\\\new\\\\tools'
+        session.install('.')
+    """
+        ).lstrip()
+    )
+
+
 def test_chdir(makeconfig: Callable[[str], str]) -> None:
     result = makeconfig(
         textwrap.dedent(
@@ -320,7 +504,8 @@ def test_chdir(makeconfig: Callable[[str], str]) -> None:
 def test_chdir_outside_project(
     makeconfig: Callable[[str], str], tmp_path: Path
 ) -> None:
-    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    # A quote in the path must not end the generated string literal early.
+    outside = tmp_path.parent / f"{tmp_path.name}-tox's-outside"
     outside.mkdir()
     result = makeconfig(
         textwrap.dedent(
@@ -335,6 +520,8 @@ def test_chdir_outside_project(
         )
     )
 
+    compile(result, "noxfile.py", "exec")
+
     assert (
         result
         == textwrap.dedent(
@@ -345,7 +532,7 @@ def test_chdir_outside_project(
     @nox.session(python='python{PYTHON_VERSION}')
     def lint(session):
         session.install('.')
-        session.chdir('{outside}')
+        session.chdir({str(outside)!r})
     """
         ).lstrip()
     )
@@ -377,6 +564,89 @@ def test_dash_in_envname(makeconfig: Callable[[str], str]) -> None:
         """
         ).lstrip()
     )
+
+
+def test_dotted_envname(makeconfig: Callable[[str], str]) -> None:
+    result = makeconfig(
+        textwrap.dedent(
+            f"""
+            [tox]
+            envlist = {PYTHON_VERSION}, py{PYTHON_VERSION}-lint
+
+            [testenv]
+            basepython = python{PYTHON_VERSION}
+            """
+        )
+    )
+
+    assert (
+        result
+        == textwrap.dedent(
+            f"""
+        import nox
+
+
+        @nox.session(python='python{PYTHON_VERSION}')
+        def _{PYTHON_VERSION.replace(".", "_")}(session):
+            session.install('.')
+
+        @nox.session(python='python{PYTHON_VERSION}')
+        def py{PYTHON_VERSION.replace(".", "_")}_lint(session):
+            session.install('.')
+        """
+        ).lstrip()
+    )
+
+
+@pytest.mark.parametrize(
+    ("envs", "session_names"),
+    [
+        ("import", {"_import": "import"}),
+        ("__debug__", {"__debug___2": "__debug__"}),
+        ("__name__, __file__", {"__file___2": "__file__", "__name___2": "__name__"}),
+        ("nox, tests", {"nox_2": "nox", "tests": "tests"}),
+        (
+            "test-docs, test_docs, test_docs_2",
+            {
+                "test_docs": "test_docs",
+                "test_docs_2": "test_docs_2",
+                "test_docs_3": "test-docs",
+            },
+        ),
+        # Python normalizes fullwidth letters in identifiers.
+        (
+            "nox, \uff4e\uff4f\uff58, nox_2",
+            {"nox_2": "nox_2", "nox_3": "nox", "nox_4": "\uff4e\uff4f\uff58"},
+        ),
+    ],
+)
+def test_envnames_generate_loadable_sessions(
+    makeconfig: Callable[[str], str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    envs: str,
+    session_names: dict[str, str],
+) -> None:
+    # tox-to-nox must force UTF-8 output, like Windows with a non-UTF-8 console.
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
+    makeconfig(
+        textwrap.dedent(
+            f"""
+            [tox]
+            envlist = {envs}
+
+            [testenv]
+            basepython = python{PYTHON_VERSION}
+            description = {{env_name}}
+            """
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    tasks.load_nox_module(NoxConfig(noxfile=str(tmp_path / "noxfile.py")))
+
+    assert {
+        name: func.func.__doc__ for name, func in registry.get().items()
+    } == session_names
 
 
 def test_descriptions_into_docstrings(makeconfig: Callable[[str], str]) -> None:
@@ -438,3 +708,60 @@ def test_commands_with_requirements(makeconfig: Callable[[str], str]) -> None:
         session.install('-e', '.')
     """).lstrip()
     )
+
+
+@pytest.mark.parametrize(
+    ("requirement_flag", "constraint_flag"),
+    [("-r", "-c"), ("--requirement", "--constraint")],
+)
+def test_dependency_file_paths_with_spaces(
+    makeconfig: Callable[[str], str],
+    tmp_path: Path,
+    requirement_flag: str,
+    constraint_flag: str,
+) -> None:
+    dep_dir = tmp_path / "dependency files"
+    dep_dir.mkdir()
+    (dep_dir / "requirements.txt").touch()
+    (dep_dir / "constraints.txt").touch()
+    result = makeconfig(
+        textwrap.dedent(
+            f"""
+            [tox]
+            envlist = lint
+
+            [testenv:lint]
+            basepython = python{PYTHON_VERSION}
+            deps =
+                {requirement_flag} "dependency files/requirements.txt"
+                {constraint_flag} "dependency files/constraints.txt"
+                pytest; python_version >= "3.10"
+            """
+        )
+    )
+    assert (
+        f"session.install({requirement_flag!r}, 'dependency files/requirements.txt', "
+        f"{constraint_flag!r}, 'dependency files/constraints.txt', "
+        """'pytest; python_version >= "3.10"')"""
+    ) in result
+
+
+# Exercise serialized tox output directly; a real Windows tox subprocess need
+# not accept the corresponding unquoted input in its configuration file.
+@pytest.mark.parametrize("flag", ["-r", "--requirement", "-c", "--constraint"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        r'"C:\dependency files\requirements.txt"',
+        r'"C:\dependency\ files\requirements.txt"',
+        r"C:\dependency\ files\requirements.txt",
+    ],
+)
+def test_windows_dependency_file_paths(
+    monkeypatch: pytest.MonkeyPatch, flag: str, path: str
+) -> None:
+    monkeypatch.setattr(tox_to_nox.sys, "platform", "win32")
+    assert list(tox_to_nox._dependency_args([f"{flag} {path}"])) == [
+        flag,
+        r"C:\dependency files\requirements.txt",
+    ]

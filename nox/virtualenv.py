@@ -17,6 +17,7 @@ from __future__ import annotations
 __lazy_modules__ = {
     "contextlib",
     "json",
+    "nox",
     "nox.command",
     "nox.logger",
     "packaging",
@@ -41,7 +42,6 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from packaging import specifiers, version
 
-import nox
 import nox.command
 from nox import _rattler
 from nox.logger import logger
@@ -49,7 +49,7 @@ from nox.logger import logger
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from python_discovery import DiskCache, PythonInfo
+    from python_discovery import DiskCache, PythonInfo, PythonSpec
 
     from nox._typing import Python
 
@@ -231,10 +231,7 @@ def _highest_under_upper_bound(
     """
     if operator not in {"<", "<="}:
         return None
-    try:
-        release = version.Version(version_str).release
-    except version.InvalidVersion:  # pragma: no cover (python-discovery<1.6.6)
-        return None
+    release = version.Version(version_str).release
     if len(release) < 2:
         return None
     major, minor = release[0], release[1] - 1
@@ -243,38 +240,91 @@ def _highest_under_upper_bound(
     return major, minor
 
 
-def _concrete_install_target(interpreter: str) -> str | None:
-    """Return a concrete version to hand to an installer, or ``None``.
+def _parse_spec(
+    interpreter: str,
+) -> tuple[PythonSpec, specifiers.SpecifierSet, bool] | None:
+    """Parse *interpreter* into its spec, allowed versions, and free-threading.
 
-    Non-range specs (names, concrete versions, paths) are returned unchanged.
-    For a PEP 440 range (``>=3.14``) the floor of the first lower-bound clause
-    is returned (``3.14``) so a concrete interpreter can be downloaded. Without
-    a lower bound, the highest version under the tightest upper bound that the
-    other clauses allow is used instead (``<3.12`` -> ``3.11``,
-    ``<3.14,!=3.13.*`` -> ``3.12``). A non-CPython implementation prefix is
-    preserved (``pypy>=3.10`` -> ``pypy3.10``) so the right flavor is installed,
-    and so is a free-threaded ``t`` suffix (``>=3.13t`` -> ``3.13t``). Ranges
-    with no usable bound (``!=3.12``, ``<4``, ``<3.12.``) return ``None``.
+    A concrete version like ``3.12`` allows ``==3.12.*``. The flag is set when
+    a ``t`` suffix was stripped from a range (``>=3.13t``). Returns ``None``
+    for a spec without a minor version (names, paths) and for a range that
+    can't be parsed (``<3.12.``).
     """
     from python_discovery import PythonSpec  # noqa: PLC0415
 
     stripped, free_threaded = _split_free_threaded(interpreter)
     try:
         spec = PythonSpec.from_string_spec(stripped)
+        if spec.version_specifier is not None:
+            # Rebuild the set from its string form: the parsed specifiers drop
+            # the ".*" from a clause like "!=3.11.*", which would make it look
+            # like the exact exclusion "!=3.11" that a later patch satisfies.
+            allowed = specifiers.SpecifierSet(str(spec.version_specifier))
+        elif _RANGE_SPEC.match(interpreter):  # pragma: no cover
+            # python-discovery 1.6.6 and 1.6.7 read a range they can't parse
+            # as a path instead.
+            return None
+        elif spec.major is not None and spec.minor is not None:
+            allowed = specifiers.SpecifierSet(f"=={spec.major}.{spec.minor}.*")
+        else:
+            return None
     except ValueError:
-        # python-discovery after 1.6.7 raises on a range it can't parse (``<3.12.``).
+        # python-discovery after 1.6.7 raises on a range it can't parse, and
+        # InvalidSpecifier is a ValueError too.
         return None
-    if spec.version_specifier is None:
-        # 1.6.6 and 1.6.7 read a range they can't parse as a path instead.
-        return None if _RANGE_SPEC.match(interpreter) else interpreter
+    return spec, allowed, free_threaded
+
+
+def _allows_minor(allowed: specifiers.SpecifierSet, major: int, minor: int) -> bool:
+    return not (
+        allowed & specifiers.SpecifierSet(f"=={major}.{minor}.*")
+    ).is_unsatisfiable()
+
+
+def _concrete_install_target(interpreter: str) -> str | None:
+    """Return a concrete version to hand to an installer, or ``None``.
+
+    Non-range specs (names, concrete versions, paths) are returned unchanged.
+    For a PEP 440 range (``>=3.14``) the floor of the first lower-bound clause
+    is returned (``3.14``) so a concrete interpreter can be downloaded. If the
+    other clauses exclude that whole minor version, the next minor they allow
+    is used instead (``>=3.11,!=3.11.*`` -> ``3.12``). Without a lower bound,
+    the highest version under the tightest upper bound that the other clauses
+    allow is used instead (``<3.12`` -> ``3.11``, ``<3.14,!=3.13.*`` ->
+    ``3.12``). A non-CPython implementation prefix is preserved
+    (``pypy>=3.10`` -> ``pypy3.10``) so the right flavor is installed, and so
+    is a free-threaded ``t`` suffix (``>=3.13t`` -> ``3.13t``). Ranges with no
+    usable bound (``!=3.12``, ``<4``, ``<3.12.``) or no usable version at all
+    (``>=3.12,<3.12``) return ``None``.
+    """
+    if not _RANGE_SPEC.match(interpreter):
+        return interpreter
+    parsed = _parse_spec(interpreter)
+    if parsed is None:
+        return None
+    spec, allowed, free_threaded = parsed
     impl = spec.implementation
     prefix = impl if impl and impl != "cpython" else ""
     suffix = "t" if free_threaded else ""
-    for specifier in spec.version_specifier.specifiers:
-        if specifier.operator in {">=", "==", "~=", ">"}:
-            return f"{prefix}{specifier.version_str}{suffix}"
+    clauses = [(s.operator, s.version) for s in allowed]
+    for operator, version_str in clauses:
+        if operator in {">=", "==", "~=", ">"}:
+            floor = version_str.removesuffix(".*")
+            release = version.Version(floor).release
+            if len(release) < 2:
+                return f"{prefix}{floor}{suffix}"
+            # Installers resolve "X.Y" to its latest patch release, so step up
+            # past any minor that the other clauses exclude entirely.
+            major, minor = release[:2]
+            while not _allows_minor(allowed, major, minor):
+                minor += 1
+                above = specifiers.SpecifierSet(f">={major}.{minor}.dev0")
+                if (allowed & above).is_unsatisfiable():
+                    return None
+            if minor == release[1]:
+                return f"{prefix}{floor}{suffix}"
+            return f"{prefix}{major}.{minor}{suffix}"
 
-    clauses = [(s.operator, s.version_str) for s in spec.version_specifier.specifiers]
     candidates = [
         candidate
         for op, ver in clauses
@@ -282,15 +332,11 @@ def _concrete_install_target(interpreter: str) -> str | None:
     ]
     if not candidates:
         return None
-    try:
-        allowed = specifiers.SpecifierSet(",".join(f"{op}{ver}" for op, ver in clauses))
-    except specifiers.InvalidSpecifier:  # pragma: no cover (python-discovery<1.6.6)
-        return None
     # The tightest upper bound wins, but another clause (an "!=") can exclude
     # the pick, so step down through the minors until one clears the whole set.
     major, top_minor = min(candidates)
     for minor in range(top_minor, -1, -1):
-        if allowed.contains(f"{major}.{minor}"):
+        if _allows_minor(allowed, major, minor):
             return f"{prefix}{major}.{minor}{suffix}"
     return None
 
@@ -415,6 +461,13 @@ def _uv_state() -> tuple[bool, str, version.Version]:
     uv: str = mod.UV
     uv_ver: version.Version = mod.UV_VERSION
     return has_uv, uv, uv_ver
+
+
+def uvx_path(uv: str) -> str:
+    """Return the uvx path next to ``uv``, keeping a ``.exe`` suffix last."""
+    if uv[-4:].lower() == ".exe":
+        return f"{uv[:-4]}x{uv[-4:]}"
+    return f"{uv}x"
 
 
 def _optional_venvs() -> dict[str, bool]:
@@ -543,9 +596,8 @@ class ProcessEnv(abc.ABC):
         the outer environment be excluded. The initial env can be empty.
         """
 
-        computed_env = {**self.env, **env}
-        if include_outer_env:
-            computed_env = {**os.environ, **computed_env}
+        outer_env: Mapping[str, str] = os.environ if include_outer_env else {}
+        computed_env = _merge_env(outer_env, self.env, env)
         if self.bin_paths:
             path_parts = [*self.bin_paths]
             prior_path = computed_env.get("PATH")
@@ -553,6 +605,22 @@ class ProcessEnv(abc.ABC):
                 path_parts.append(prior_path)
             computed_env["PATH"] = os.pathsep.join(path_parts)
         return computed_env
+
+
+def _merge_env(*envs: Mapping[str, str | None]) -> dict[str, str | None]:
+    """
+    Merge environments, later ones winning. Windows keys are case-insensitive,
+    so there a later key replaces any earlier key with other casing, and the
+    ``PATH`` key is always spelled ``PATH``.
+    """
+    if not _PLATFORM.startswith("win"):
+        return {k: v for e in envs for k, v in e.items()}
+
+    merged: dict[str, tuple[str, str | None]] = {}
+    for e in envs:
+        for k, v in e.items():
+            merged[k.upper()] = ("PATH" if k.upper() == "PATH" else k, v)
+    return dict(merged.values())
 
 
 class PassthroughEnv(ProcessEnv):
@@ -600,6 +668,7 @@ class CondaEnv(ProcessEnv):
         reuse_existing (Optional[bool]): Flag indicating if the conda environment
             should be reused if it already exists at ``location``.
         conda_cmd (str): The name of the command, can be "conda" (default) or "mamba".
+        verbose (bool): Log the command that creates the environment.
     """
 
     is_sandboxed = True
@@ -617,6 +686,7 @@ class CondaEnv(ProcessEnv):
         reuse_existing: bool = False,
         venv_params: Sequence[str] = (),
         conda_cmd: str = "conda",
+        verbose: bool = False,
         **kwargs: Any,
     ) -> None:
         self.location_name = location
@@ -625,6 +695,7 @@ class CondaEnv(ProcessEnv):
         self.reuse_existing = reuse_existing
         self.venv_params = list(venv_params)
         self.conda_cmd = conda_cmd
+        self.verbose = verbose
         super().__init__(env={"CONDA_PREFIX": self.location, "VIRTUAL_ENV": None})
 
     def _clean_location(self) -> bool:
@@ -693,7 +764,7 @@ class CondaEnv(ProcessEnv):
 
         # Ensure the pip package is installed.
         cmd.extend(["pip", python_dep])
-        nox.command.run(cmd, silent=True, log=nox.options.verbose or False)
+        nox.command.run(cmd, silent=True, log=self.verbose)
 
     def _python_spec(self) -> str:
         """Conda spec for the requested interpreter.
@@ -741,7 +812,11 @@ def _parse_conda_args(args: Sequence[str]) -> tuple[list[str], list[str]]:
     for param in params:
         opt, _, value = param.partition("=")
         if opt in {"-c", "--channel", "--file"} and not value:
-            value = next(params)
+            try:
+                value = next(params)
+            except StopIteration:
+                msg = f"Expected a value after the {param!r} option."
+                raise ValueError(msg) from None
         if opt in {"-c", "--channel"}:
             channels.append(value)
         elif opt == "--file":
@@ -812,6 +887,7 @@ class VirtualEnv(ProcessEnv):
             If not specified, this will use the currently running Python.
         reuse_existing (Optional[bool]): Flag indicating if the virtual environment
             should be reused if it already exists at ``location``.
+        verbose (bool): Log the command that creates the environment.
     """
 
     is_sandboxed = True
@@ -820,7 +896,7 @@ class VirtualEnv(ProcessEnv):
     def allowed_globals(self) -> tuple[str, ...]:
         """uv/uvx are allowed, even if not in the environment."""
         _, uv, _ = _uv_state()
-        return (uv, f"{uv}x")
+        return (uv, uvx_path(uv))
 
     def __init__(
         self,
@@ -831,6 +907,7 @@ class VirtualEnv(ProcessEnv):
         reuse_existing: bool = False,
         venv_backend: str = "virtualenv",
         venv_params: Sequence[str] = (),
+        verbose: bool = False,
     ) -> None:
         # "pypy-" -> "pypy"
         if interpreter and interpreter.startswith("pypy-"):
@@ -844,6 +921,7 @@ class VirtualEnv(ProcessEnv):
         self._venv_backend = venv_backend
         self.venv_params = list(venv_params)
         self.download_python = download_python
+        self.verbose = verbose
         if venv_backend not in {"virtualenv", "venv", "uv"}:
             msg = f"venv_backend {venv_backend!r} not recognized"
             raise ValueError(msg)
@@ -1090,7 +1168,7 @@ class VirtualEnv(ProcessEnv):
             f"Creating virtual environment ({self.venv_backend}) using"
             f" {resolved_interpreter_name} in {self.location_name}"
         )
-        nox.command.run(cmd, silent=True, log=nox.options.verbose or False)
+        nox.command.run(cmd, silent=True, log=self.verbose)
 
         return True
 
@@ -1111,6 +1189,26 @@ ALL_VENVS: dict[str, Callable[..., ProcessEnv]] = {
 }
 
 
+def _uv_rejects_interpreter(interpreter: Python) -> bool:
+    """Return ``True`` only when uv rejects every Python ``interpreter`` allows.
+
+    uv lowered its floor from 3.8 to 3.6 in 0.10.12. Names and paths carry no
+    version, so uv is left to decide for them.
+    """
+    if not isinstance(interpreter, str):
+        return False
+
+    # Match VirtualEnv, which accepts "pypy-3.10" as a spelling of "pypy3.10".
+    if interpreter.startswith("pypy-"):
+        interpreter = "pypy" + interpreter[5:]
+    parsed = _parse_spec(interpreter)
+    if parsed is None:
+        return False
+    _, allowed, _ = parsed
+    floor = "3.6" if _uv_state()[2] >= version.Version("0.10.12") else "3.8"
+    return (allowed & specifiers.SpecifierSet(f">={floor}")).is_unsatisfiable()
+
+
 def get_virtualenv(
     *backends: str,
     download_python: Literal["auto", "never", "always"],
@@ -1118,6 +1216,7 @@ def get_virtualenv(
     reuse_existing: bool,
     interpreter: Python = None,
     venv_params: Sequence[str] = (),
+    verbose: bool = False,
 ) -> ProcessEnv:
     # Support fallback backends
     for bk in backends:
@@ -1132,15 +1231,27 @@ def get_virtualenv(
             msg = f"Only optional backends ({sorted(optional_venvs)!r}) may have a fallback, {bk!r} is not optional."
             raise ValueError(msg)
 
-    for bk in backends:
-        if optional_venvs.get(bk, True):
-            backend = bk
-            break
-    else:
+    # python=False needs no backend, so a missing one must not stop it.
+    if interpreter is False:
+        return ALL_VENVS["none"]()
+
+    available = [bk for bk in backends if optional_venvs.get(bk, True)]
+    if not available:
         msg = f"No backends present, looked for {backends!r}."
         raise ValueError(msg)
 
-    if backend == "none" or interpreter is False:
+    backend = available[0]
+    # uv rejects old Pythons outright instead of leaving them to another
+    # backend. Skip it only when another available backend can take over;
+    # otherwise use it, so that uv's own error is what the user sees.
+    if backend == "uv" and len(available) > 1 and _uv_rejects_interpreter(interpreter):
+        backend = available[1]
+        logger.info(
+            f"uv cannot create an environment for Python {interpreter!r},"
+            f" using the {backend!r} backend instead."
+        )
+
+    if backend == "none":
         return ALL_VENVS["none"]()
 
     return ALL_VENVS[backend](
@@ -1149,4 +1260,5 @@ def get_virtualenv(
         interpreter=interpreter,
         reuse_existing=reuse_existing,
         venv_params=venv_params,
+        verbose=verbose,
     )

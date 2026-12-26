@@ -20,18 +20,22 @@ __lazy_modules__ = {
     "argparse",
     "configparser",
     "functools",
+    "keyword",
     "pathlib",
     "re",
     "shlex",
     "subprocess",
+    "unicodedata",
 }
 
 import argparse
 import functools
+import keyword
 import os
 import re
 import shlex
 import sys
+import unicodedata
 from configparser import ConfigParser
 from pathlib import Path
 from subprocess import check_output
@@ -53,9 +57,11 @@ def __dir__() -> list[str]:
 
 DATA = files("nox")
 
-_TEMPLATE = jinja2.Template(
-    DATA.joinpath("tox4_to_nox.jinja2").read_text(encoding="utf-8"),
-    extensions=["jinja2.ext.do"],
+_ENV = jinja2.Environment(extensions=["jinja2.ext.do"])  # noqa: S701 (output is Python, not HTML)
+# Writes values as Python literals, so quotes and backslashes survive.
+_ENV.filters["repr"] = repr
+_TEMPLATE = _ENV.from_string(
+    DATA.joinpath("tox4_to_nox.jinja2").read_text(encoding="utf-8")
 )
 
 
@@ -64,12 +70,58 @@ def wrapjoin(seq: Iterable[Any]) -> str:
     return ", ".join([f"'{item}'" for item in seq])
 
 
+def _dependency_args(lines: Iterable[str]) -> Iterable[str]:
+    for line in lines:
+        if re.match(r"^(?:-r|-c|--requirement|--constraint)(?:\s|=|$)", line):
+            # Protect Windows path separators without consuming tox's escaped spaces.
+            option_line = (
+                re.sub(r"\\(?! )", lambda match: match[0] * 2, line)
+                if sys.platform == "win32"
+                else line
+            )
+            # Older tox escapes spaces even inside a quoted file name. shlex
+            # leaves those backslashes in the resulting argument.
+            yield from (arg.replace(r"\ ", " ") for arg in shlex.split(option_line))
+        else:
+            # A PEP 508 requirement can contain spaces and quoted marker values.
+            yield line
+
+
 def fixname(envname: str) -> str:
     """
-    Replace dashes with underscores. Tox 4+ requires valid identifiers for
-    names already.
+    Turn a tox environment name, like ``py3.12-lint`` or ``3.12``, into a
+    valid Python identifier.
     """
-    return envname.replace("-", "_").replace("testenv:", "")
+    normalized = unicodedata.normalize("NFKC", envname.removeprefix("testenv:"))
+    name = "".join(char if f"_{char}".isidentifier() else "_" for char in normalized)
+    return f"_{name}" if not name.isidentifier() or keyword.iskeyword(name) else name
+
+
+def session_names(envnames: Iterable[str]) -> dict[str, str]:
+    """Assign unique function names without taking another environment's name."""
+    names = {envname: fixname(envname) for envname in envnames}
+    preferred_names = set(names.values())
+    used_names = {"nox"}
+    # Keep an environment's name when it is already a usable identifier.
+    ordered_envnames = sorted(
+        names,
+        key=lambda envname: (
+            envname.removeprefix("testenv:") != names[envname],
+            envname,
+        ),
+    )
+    for envname in ordered_envnames:
+        name = names[envname]
+        # Dunder names would replace module globals like ``__name__``.
+        if name in used_names or (name.startswith("__") and name.endswith("__")):
+            suffix = 2
+            while (candidate := f"{name}_{suffix}") in preferred_names or (
+                candidate in used_names
+            ):
+                suffix += 1
+            names[envname] = candidate
+        used_names.add(names[envname])
+    return names
 
 
 def write_output_to_file(output: str, filename: str) -> None:
@@ -87,8 +139,14 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    output = check_output(["tox", "config"], text=True, encoding="utf-8")  # noqa: S607
-    original_config = ConfigParser()
+    output = check_output(
+        ["tox", "config"],  # noqa: S607
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    # tox config already resolved its values; percent signs are literal here.
+    original_config = ConfigParser(interpolation=None)
     original_config.read_string(output)
     config: dict[str, dict[str, Any]] = {}
 
@@ -116,21 +174,27 @@ def main() -> None:
 
         config[name]["set_env"] = set_env
 
-        config[name]["commands"] = [
-            wrapjoin(shlex.split(c)) for c in section["commands"].strip().splitlines()
-        ]
-
-        config[name]["deps"] = wrapjoin(
-            [
-                part
-                for dep in section["deps"].strip().splitlines()
-                for part in (dep.split() if dep.startswith("-r") else [dep])
+        for phase in ("commands_pre", "commands", "commands_post"):
+            config[name][phase] = [
+                wrapjoin(shlex.split(command))
+                for command in section.get(phase, "").strip().splitlines()
             ]
+
+        config[name]["deps"] = ", ".join(
+            repr(arg) for arg in _dependency_args(section["deps"].strip().splitlines())
         )
 
         for option in "skip_install", "use_develop":
             if section.get(option):
                 config[name][option] = section[option] != "False"
+
+        # tox 4 resolves skipsdist, no_package, "package =" and a project
+        # without pyproject.toml, setup.py or setup.cfg into "package".
+        match section:
+            case {"package": "skip"}:
+                config[name]["skip_install"] = True
+            case {"package": "editable" | "editable-legacy"}:
+                config[name]["use_develop"] = True
 
         if os.path.isabs(section["base_python"]) or re.match(
             r"py\d+", section["base_python"]
@@ -150,6 +214,6 @@ def main() -> None:
             else:
                 config[name]["change_dir"] = rel_to_cwd
 
-    output = _TEMPLATE.render(config=config, wrapjoin=wrapjoin, fixname=fixname)
+    output = _TEMPLATE.render(config=config, session_names=session_names(config))
 
     write_output_to_file(output, args.output)

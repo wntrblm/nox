@@ -1,5 +1,132 @@
 # Changelog
 
+## 2026.12.24
+
+This is a bugfix focused release, mostly fixing edge cases and a few more for
+the parallel runner. Nox now requires `packaging>=26.1` and
+`python-discovery>=1.1`. Some internals were updated in preparation for future
+features.
+
+We'd like to thank the following folks who contributed to this release:
+
+* @henryiii
+* @dylanpulver
+* @pcbeingused33
+* @2000gautammehta-cell (first contribution)
+* @abhishekcpp007 (first contribution)
+* @amdadulbari (first contribution)
+* @Anshuman-Singhal (first contribution)
+* @anticipate218 (first contribution)
+* @anubhavlal07 (first contribution)
+* @aravsahni7 (first contribution)
+* @baimocn (first contribution)
+* @Chorispora (first contribution)
+* @Cyber-Marty (first contribution)
+* @Ekaansh-Jain (first contribution)
+* @eknathdj (first contribution)
+* @githubber-me (first contribution)
+* @Jainil-devaliya28 (first contribution)
+* @luxiaoyu070 (first contribution)
+* @mmporong (first contribution)
+* @nk-batman21 (first contribution)
+* @OlsOls4 (first contribution)
+* @PDGGK (first contribution)
+* @praffulomg (first contribution)
+* @PRIMITIFA (first contribution)
+* @qianeric-backup (first contribution)
+* @RajivRanganath (first contribution)
+* @saanvimundra (first contribution)
+* @Seemanshi2104 (first contribution)
+* @SHANNWD (first contribution)
+* @suchishah2807 (first contribution)
+* @vinilpolepalli (first contribution)
+* @yqia03 (first contribution)
+* @ZadhidPowell (first contribution)
+
+Performance:
+
+* Build the initial session queue without scanning it for each runner by @Chorispora in https://github.com/wntrblm/nox/pull/1296
+
+Fixes:
+
+* Respect CPU affinity in `--parallel auto` on Python 3.13+ by @henryiii in https://github.com/wntrblm/nox/pull/1224
+* Notify all parametrizations when `session.notify` gets a bare session name by @henryiii in https://github.com/wntrblm/nox/pull/1278
+* Queue the `requires=` sessions of a notified session by @praffulomg in https://github.com/wntrblm/nox/pull/1284
+* Match `session.notify` targets the way `--sessions` does by @qianeric-backup in https://github.com/wntrblm/nox/pull/1277
+* Match `requires=` entries the way `--sessions` does by @henryiii in https://github.com/wntrblm/nox/pull/1279
+* Run all parametrizations that a `requires=` name like `tests-3.12` matches by @praffulomg in https://github.com/wntrblm/nox/pull/1275
+* Don't report a false cycle when a `requires=` name is shared with the session's own alias by @githubber-me in https://github.com/wntrblm/nox/pull/1283
+* Run only the scheduled session in a parallel child by @henryiii in https://github.com/wntrblm/nox/pull/1313
+* Look up `session.run` programs on the `PATH` they run with by @vinilpolepalli in https://github.com/wntrblm/nox/pull/1265
+* Look up `--usage` sessions the way `--sessions` does by @dylanpulver in https://github.com/wntrblm/nox/pull/1261
+* Honor `--usage` when the session selection is empty by @Cyber-Marty in https://github.com/wntrblm/nox/pull/1223
+* Don't match `nox -s tests-3.1` to `tests-3.10` by @henryiii in https://github.com/wntrblm/nox/pull/1254
+* Keep version-range sessions in separate virtualenvs by @saanvimundra in https://github.com/wntrblm/nox/pull/1312
+* Skip the uv backend in a fallback chain when uv doesn't support the session's Python by @eknathdj in https://github.com/wntrblm/nox/pull/1178
+* Don't require a venv backend for `python=False` sessions by @saanvimundra in https://github.com/wntrblm/nox/pull/1315
+* Support free-threaded version ranges, like `>=3.13t` by @henryiii in https://github.com/wntrblm/nox/pull/1217
+* Skip excluded minor versions when downloading a Python for a range by @baimocn in https://github.com/wntrblm/nox/pull/1297
+* Skip minor versions excluded by `requires-python` in `python_versions()` by @Jainil-devaliya28 in https://github.com/wntrblm/nox/pull/1242
+* Cap the minor version for a compatible release (`~=3.10.0`) in `python_versions()` by @Ekaansh-Jain in https://github.com/wntrblm/nox/pull/1300
+* Correct `python_versions()` for a `requires-python` lower bound below 3 by @suchishah2807 in https://github.com/wntrblm/nox/pull/1229
+* Support prereleases and versions below 3 for `max_version` in `python_versions()` by @Seemanshi2104 in https://github.com/wntrblm/nox/pull/1238
+* Let a color flag override `NO_COLOR` and `FORCE_COLOR` by @vinilpolepalli in https://github.com/wntrblm/nox/pull/1260
+* Ignore spaces and empty entries in list environment variables by @Anshuman-Singhal in https://github.com/wntrblm/nox/pull/1291
+* Validate `NOX_DEFAULT_VENV_BACKEND` like other environment variables by @qianeric-backup in https://github.com/wntrblm/nox/pull/1281
+* Report the `--no-venv`/`--force-venv-backend` conflict as a usage error by @qianeric-backup in https://github.com/wntrblm/nox/pull/1280
+* Report a conda channel option with no value by @qianeric-backup in https://github.com/wntrblm/nox/pull/1289
+* Report a JSON report path that can't be written instead of raising a traceback by @qianeric-backup in https://github.com/wntrblm/nox/pull/1252
+* Serialize non-JSON parametrize values in `--report` by @abhishekcpp007 in https://github.com/wntrblm/nox/pull/1234
+* Log the virtualenv creation command under `--verbose` by @vinilpolepalli in https://github.com/wntrblm/nox/pull/1264
+* Keep session envdir paths valid after `session.chdir` by @aravsahni7 in https://github.com/wntrblm/nox/pull/1248
+* Preserve empty list options in parallel subprocesses by @anticipate218 in https://github.com/wntrblm/nox/pull/1232
+* Close a shutdown race for parallel child processes by @RajivRanganath in https://github.com/wntrblm/nox/pull/1294
+* Don't modify a `nox.param` when it is reused by @Cyber-Marty in https://github.com/wntrblm/nox/pull/1214
+* Keep tags and `default` on sessions with an empty parametrize by @henryiii in https://github.com/wntrblm/nox/pull/1267
+* Report extra parametrize ids and tags clearly by @Anshuman-Singhal in https://github.com/wntrblm/nox/pull/1290
+* Match all sessions when filtering by a tag iterator by @Chorispora in https://github.com/wntrblm/nox/pull/1298
+* Honor Python source encoding declarations in Noxfiles and script metadata by @SHANNWD in https://github.com/wntrblm/nox/pull/1295
+* Read `nox.needs_version` from a Noxfile with a UTF-8 BOM by @nk-batman21 in https://github.com/wntrblm/nox/pull/1221
+* Strip a UTF-8 BOM in `rattler` spec files by @pcbeingused33 in https://github.com/wntrblm/nox/pull/1308
+* Honor `missing_ok` in both `load_toml` branches by @qianeric-backup in https://github.com/wntrblm/nox/pull/1273
+* Recognize empty inline script metadata blocks by @praffulomg in https://github.com/wntrblm/nox/pull/1285
+* Create parent directories for the script mode envdir by @yqia03 in https://github.com/wntrblm/nox/pull/1239
+* Accept installed prereleases in the script mode dependency check by @mmporong in https://github.com/wntrblm/nox/pull/1253
+* Rebuild the script mode environment on non-PEP 440 installed versions by @henryiii in https://github.com/wntrblm/nox/pull/1255
+* Read VCS revisions from the correct metadata field in the script mode dependency check by @yqia03 in https://github.com/wntrblm/nox/pull/1240
+* Normalize URLs when matching installed URL dependencies in script mode by @henryiii in https://github.com/wntrblm/nox/pull/1272
+* Find `uvx.exe` next to a bundled `uv.exe` on Windows by @nk-batman21 in https://github.com/wntrblm/nox/pull/1215
+* Expose `__name__` on decorated sessions to type checkers by @2000gautammehta-cell in https://github.com/wntrblm/nox/pull/1268
+* `tox-to-nox`: preserve `commands_pre` and `commands_post` by @praffulomg in https://github.com/wntrblm/nox/pull/1287
+* `tox-to-nox`: give every environment a unique, valid session function name by @praffulomg in https://github.com/wntrblm/nox/pull/1276
+* `tox-to-nox`: sanitize dotted environment names by @anubhavlal07 in https://github.com/wntrblm/nox/pull/1246
+* `tox-to-nox`: read the install mode from tox's `package` setting by @PDGGK in https://github.com/wntrblm/nox/pull/1231
+* `tox-to-nox`: generate valid no-op sessions by @SHANNWD in https://github.com/wntrblm/nox/pull/1270
+* `tox-to-nox`: preserve literal percent signs by @SHANNWD in https://github.com/wntrblm/nox/pull/1292
+* `tox-to-nox`: preserve dependency file paths by @SHANNWD in https://github.com/wntrblm/nox/pull/1293
+* `tox-to-nox`: quote `set_env` values and `change_dir` as Python literals by @amdadulbari in https://github.com/wntrblm/nox/pull/1305
+
+Documentation:
+
+* Show how to pass a backend fallback chain in the shell by @2000gautammehta-cell in https://github.com/wntrblm/nox/pull/1262
+* Use `channel=` in the `conda_install` tutorial example by @PRIMITIFA in https://github.com/wntrblm/nox/pull/1256
+* Fix the `nox.options.reuse_venv` name in the usage guide by @OlsOls4 in https://github.com/wntrblm/nox/pull/1216
+* Register the parametrized session in the usage guide example by @luxiaoyu070 in https://github.com/wntrblm/nox/pull/1288
+* Fix the uv flag in the lockfile recipe by @ZadhidPowell in https://github.com/wntrblm/nox/pull/1310
+
+Internal changes:
+
+* Require packaging 26.1 by @henryiii in https://github.com/wntrblm/nox/pull/1301
+* Extract `EnvRunner` from `SessionRunner` by @henryiii in https://github.com/wntrblm/nox/pull/1233
+* Share interpreter spec parsing in `virtualenv.py` by @henryiii in https://github.com/wntrblm/nox/pull/1304
+* Wait for real overlap in parallel concurrency tests by @henryiii in https://github.com/wntrblm/nox/pull/1225
+* Reset `nox.options` between tests by @henryiii in https://github.com/wntrblm/nox/pull/1266
+* Isolate the `SessionRunner` envdir per test by @henryiii in https://github.com/wntrblm/nox/pull/1271
+* Cap tox below 4.71 in the tests session by @henryiii in https://github.com/wntrblm/nox/pull/1311
+* Use 3.13 and 3.14 as non-default Pythons in CI by @henryiii in https://github.com/wntrblm/nox/pull/1303
+* Trim macOS/Windows jobs and move MSYS2 to UCRT64 in CI by @henryiii in https://github.com/wntrblm/nox/pull/1302
+* Use the prefix.dev channel to speed up conda job setup in CI by @henryiii in https://github.com/wntrblm/nox/pull/1118
+
 ## 2026.10.20
 
 Parallel mode no longer prints an "experimental" banner, and sessions can check
@@ -23,7 +150,7 @@ We'd like to thank the following folks who contributed to this release:
 * @leodevian (first contribution)
 * @muneikh (first contribution)
 * @nickita-khylkouski (first contribution)
-* @pcbeingused333 (first contribution)
+* @pcbeingused33 (first contribution)
 * @r3wretrhy (first contribution)
 * @Rodrigo-Palma (first contribution)
 * @xiehuanyi (first contribution)
@@ -43,7 +170,7 @@ Fixes:
 * Respect directory boundaries when classifying external commands by @xiehuanyi in https://github.com/wntrblm/nox/pull/1207
 * Walk a dependency's mandatory requirements even without extras by @Arthur031221 in https://github.com/wntrblm/nox/pull/1192
 * Don't call `install()` when a script declares no dependencies by @Rodrigo-Palma in https://github.com/wntrblm/nox/pull/1188
-* Read script metadata after a UTF-8 BOM by @pcbeingused333 in https://github.com/wntrblm/nox/pull/1211
+* Read script metadata after a UTF-8 BOM by @pcbeingused33 in https://github.com/wntrblm/nox/pull/1211
 * Deduplicate the python list of a session by @henryiii in https://github.com/wntrblm/nox/pull/1187
 * Accept tuples for list-valued options by @henryiii in https://github.com/wntrblm/nox/pull/1176
 * Fall back to ASCII for the parallel banner and status header by @dylanpulver in https://github.com/wntrblm/nox/pull/1180

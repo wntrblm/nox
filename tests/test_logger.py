@@ -59,6 +59,14 @@ def test_formatter(caplog: pytest.LogCaptureFixture) -> None:
     assert "nox" not in logs[0].message
 
 
+def test_colored_formatter_ignores_no_color(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nox decides whether to use color; NO_COLOR must not strip it afterwards."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    formatter = logger._get_formatter(color=True, add_timestamp=False)
+    record = logging.LogRecord("nox", logging.INFO, __file__, 1, "bar", None, None)
+    assert "\x1b[" in formatter.format(record)
+
+
 @pytest.mark.parametrize(
     "color",
     [

@@ -81,6 +81,9 @@ class NoxColoredFormatter(_SimpleOutputMixin, ColoredFormatter):
             log_colors=log_colors,
             reset=reset,
             secondary_log_colors=secondary_log_colors,
+            # Nox has already decided to use color; keep colorlog from reading
+            # NO_COLOR itself and dropping the escape codes after --forcecolor.
+            force_color=True,
         )
 
 

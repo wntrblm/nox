@@ -58,7 +58,8 @@ def tests(session: nox.Session) -> None:
     session.create_tmp()  # Fixes permission errors on Windows
     uv = [] if IS_MINGW else ["uv"]
     session.install(*PYPROJECT["dependency-groups"]["test"], *uv)
-    session.install("-e.[tox-to-nox,pbs]")
+    # tox 4.71 masks secret-like values in "tox config", which breaks tox-to-nox
+    session.install("-e.[tox-to-nox,pbs]", "tox<4.71")
     session.run("coverage", "erase", env=env)
     session.run(
         "coverage",
