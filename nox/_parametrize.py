@@ -175,6 +175,13 @@ def parametrize_decorator(
         if isinstance(param_arg_values, Param):
             param_spec = param_arg_values.copy()
             param_spec.arg_names = tuple(arg_names)
+            # ids/tags given to the decorator fill in Param values that
+            # don't set their own; without this they were silently dropped
+            # for those entries.  A Param's own id/tags take precedence.
+            if param_id is not None and param_spec.id is None:
+                param_spec.id = param_id
+            if param_tags is not None and not param_spec.tags:
+                param_spec.tags = list(param_tags)
         else:
             param_spec = Param(
                 *param_arg_values, arg_names=arg_names, id=param_id, tags=param_tags
