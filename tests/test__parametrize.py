@@ -506,3 +506,36 @@ def test_parametrize_single_argument_single_value(value: Any) -> None:
     _parametrize.parametrize_decorator("abc", value)(f)
 
     assert f.parametrize == [{"abc": value}]  # type: ignore[attr-defined]
+
+
+def test_parametrize_decorator_param_with_ids_and_tags() -> None:
+    def f() -> None:
+        pass
+
+    _parametrize.parametrize_decorator(
+        "abc",
+        [_parametrize.Param(1), 2],
+        ids=["custom", "two"],
+        tags=[["fast"], ["slow"]],
+    )(f)
+
+    assert f.parametrize == [  # type: ignore[attr-defined]
+        _parametrize.Param(1, arg_names=("abc",), id="custom", tags=["fast"]),
+        _parametrize.Param(2, arg_names=("abc",), id="two", tags=["slow"]),
+    ]
+
+
+def test_parametrize_decorator_param_own_id_and_tags_win() -> None:
+    def f() -> None:
+        pass
+
+    _parametrize.parametrize_decorator(
+        "abc",
+        [_parametrize.Param(1, id="own", tags=["own"])],
+        ids=["outer"],
+        tags=[["outer"]],
+    )(f)
+
+    assert f.parametrize == [  # type: ignore[attr-defined]
+        _parametrize.Param(1, arg_names=("abc",), id="own", tags=["own"]),
+    ]
