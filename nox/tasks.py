@@ -19,6 +19,7 @@ __lazy_modules__ = {
     "colorlog.escape_codes",
     "importlib.util",
     "json",
+    "logging",
     "nox",
     "nox._resolver",
     "nox._version",
@@ -29,6 +30,7 @@ __lazy_modules__ = {
 import ast
 import importlib.util
 import json
+import logging
 import os
 import sys
 from collections.abc import Sequence
@@ -40,7 +42,7 @@ import nox
 from nox import _merge, registry
 from nox._resolver import CycleError
 from nox._version import InvalidVersionSpecifier, VersionCheckFailed, check_nox_version
-from nox.logger import logger
+from nox.logger import OUTPUT, logger
 from nox.manifest import WARN_PYTHONS_IGNORED, Manifest, _normalized_session_match
 from nox.sessions import Result, Status, _duration_str, resolve_allow_parallel
 
@@ -163,6 +165,9 @@ def merge_noxfile_options(
         global_config (~nox.main.GlobalConfig): The global configuration.
     """
     _merge.merge_noxfile_options(global_config, nox.options)
+    # Logging was set up before the Noxfile ran, so apply a verbose set there.
+    if global_config.verbose:
+        logging.getLogger().setLevel(OUTPUT)
     return module
 
 
