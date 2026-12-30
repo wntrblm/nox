@@ -539,3 +539,17 @@ def test_parametrize_decorator_param_own_id_and_tags_win() -> None:
     assert f.parametrize == [  # type: ignore[attr-defined]
         _parametrize.Param(1, arg_names=("abc",), id="own", tags=["own"]),
     ]
+
+
+def test_parametrize_decorator_param_explicit_empty_tags_win() -> None:
+    def f() -> None:
+        pass
+
+    param = _parametrize.Param(1, tags=[])
+    _parametrize.parametrize_decorator(
+        "abc",
+        [param, param.copy(), _parametrize.Param(2).copy()],
+        tags=[["fast"], ["fast"], ["slow"]],
+    )(f)
+
+    assert [p.tags for p in f.parametrize] == [[], [], ["slow"]]  # type: ignore[attr-defined]
