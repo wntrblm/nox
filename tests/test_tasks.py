@@ -285,6 +285,30 @@ def test_filter_manifest_keywords() -> None:
     assert len(manifest) == 2
 
 
+@pytest.mark.parametrize("selector", [["-t", "shared"], ["-k", "shared"]])
+@pytest.mark.parametrize("name_from_env", [False, True], ids=["cli", "env"])
+def test_filter_manifest_combines_explicit_name_with_other_selectors(
+    selector: list[str], name_from_env: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @nox.session(tags=["shared"])
+    def foo() -> None:
+        pass
+
+    @nox.session(tags=["shared"])
+    def bar() -> None:
+        pass
+
+    if name_from_env:
+        monkeypatch.setenv("NOXSESSION", "foo")
+    config = _options.options.parse_args(
+        selector if name_from_env else ["-s", "foo", *selector]
+    )
+    manifest = Manifest({"foo": foo, "bar": bar}, config)
+
+    assert tasks.filter_manifest(manifest, config) is manifest
+    assert [session.name for session in manifest] == ["foo"]
+
+
 def test_filter_manifest_keywords_not_found(caplog: pytest.LogCaptureFixture) -> None:
     config = _options.options.namespace(
         sessions=None, pythons=(), keywords="mouse or python", posargs=[]
