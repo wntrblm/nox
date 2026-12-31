@@ -526,3 +526,50 @@ def test_requires_python_prefers_session_python() -> None:
     param = _parametrize.Param("a", arg_names=("python",))
 
     assert _decorators.Call(func, param).requires == ["build-3.12"]
+
+
+def test_parametrize_decorator_param_with_ids_and_tags() -> None:
+    def f() -> None:
+        pass
+
+    _parametrize.parametrize_decorator(
+        "abc",
+        [_parametrize.Param(1), 2],
+        ids=["custom", "two"],
+        tags=[["fast"], ["slow"]],
+    )(f)
+
+    assert f.parametrize == [  # type: ignore[attr-defined]
+        _parametrize.Param(1, arg_names=("abc",), id="custom", tags=["fast"]),
+        _parametrize.Param(2, arg_names=("abc",), id="two", tags=["slow"]),
+    ]
+
+
+def test_parametrize_decorator_param_own_id_and_tags_win() -> None:
+    def f() -> None:
+        pass
+
+    _parametrize.parametrize_decorator(
+        "abc",
+        [_parametrize.Param(1, id="own", tags=["own"])],
+        ids=["outer"],
+        tags=[["outer"]],
+    )(f)
+
+    assert f.parametrize == [  # type: ignore[attr-defined]
+        _parametrize.Param(1, arg_names=("abc",), id="own", tags=["own"]),
+    ]
+
+
+def test_parametrize_decorator_param_explicit_empty_tags_win() -> None:
+    def f() -> None:
+        pass
+
+    param = _parametrize.Param(1, tags=[])
+    _parametrize.parametrize_decorator(
+        "abc",
+        [param, param.copy(), _parametrize.Param(2).copy()],
+        tags=[["fast"], ["fast"], ["slow"]],
+    )(f)
+
+    assert [p.tags for p in f.parametrize] == [[], [], ["slow"]]  # type: ignore[attr-defined]

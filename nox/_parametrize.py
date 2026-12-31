@@ -59,10 +59,9 @@ class Param:
 
         self.arg_names = tuple(arg_names)
 
-        if tags is None:
-            tags = []
-
-        self.tags = list(tags)
+        # Distinguishes an explicit ``tags=[]`` from tags that were not given.
+        self._tags_given = tags is not None
+        self.tags = list(tags or ())
 
     @property
     def call_spec(self) -> dict[str, Any]:
@@ -77,9 +76,11 @@ class Param:
     __hash__ = None  # type: ignore[assignment]
 
     def copy(self) -> Param:
-        return self.__class__(
+        new = self.__class__(
             *self.args, arg_names=self.arg_names, id=self.id, tags=self.tags
         )
+        new._tags_given = self._tags_given
+        return new
 
     def update(self, other: Param) -> None:
         self.id = ", ".join([str(self), str(other)])
@@ -175,6 +176,11 @@ def parametrize_decorator(
         if isinstance(param_arg_values, Param):
             param_spec = param_arg_values.copy()
             param_spec.arg_names = tuple(arg_names)
+            # A Param's own id/tags take precedence over the decorator's.
+            if param_id is not None and param_spec.id is None:
+                param_spec.id = param_id
+            if param_tags is not None and not param_spec._tags_given:
+                param_spec.tags = list(param_tags)
         else:
             param_spec = Param(
                 *param_arg_values, arg_names=arg_names, id=param_id, tags=param_tags
