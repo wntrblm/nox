@@ -434,19 +434,23 @@ class Manifest:
         return sessions
 
     def notify(
-        self, session: str | SessionRunner, posargs: Iterable[str] | None = None
+        self,
+        session: str | SessionRunner | Func,
+        posargs: Iterable[str] | None = None,
     ) -> bool:
         """Enqueue the specified session in the queue.
 
         A name selects sessions the same way ``nox --session`` does, so a
         bare name of a parametrized session enqueues every parametrization.
+        A decorated session function (``Func``) is resolved to its explicit
+        ``name`` or ``__name__``.
         Sessions that are already in the queue, or have run already, are
         not added again. A session that is in the queue only as a prerequisite
         of a notified session still takes the posargs of its first notification.
 
         Args:
-            session (Union[str, ~nox.session.Session]): The session to be
-                enqueued.
+            session (Union[str, ~nox.session.Session, ~nox._decorators.Func]):
+                The session to be enqueued.
             posargs (Optional[List[str]]): If given, sets the positional
                 arguments *only* for the queued sessions. Otherwise, the
                 standard globally available positional arguments will be
@@ -459,11 +463,16 @@ class Manifest:
             ValueError: If the session or a prerequisite was not found, or if
                 prerequisites form a cycle.
         """
+        target = (
+            (session.name or session.__name__)
+            if isinstance(session, Func)
+            else session
+        )
         matches = [
             s
             for s in self._all_sessions
-            if s == session
-            or (isinstance(session, str) and _normalized_session_match(session, s))
+            if s == target
+            or (isinstance(target, str) and _normalized_session_match(target, s))
         ]
         if not matches:
             msg = f"Session {session} not found."

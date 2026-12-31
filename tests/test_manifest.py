@@ -914,6 +914,65 @@ def test_notify_error() -> None:
         manifest.notify("does_not_exist")
 
 
+def test_notify_func() -> None:
+    def my_session(session: nox.Session) -> None:
+        pass
+
+    def notified(session: nox.Session) -> None:
+        pass
+
+    notified_func = Func(notified)
+    manifest = Manifest(
+        {"my_session": Func(my_session), "notified": notified_func},
+        create_mock_config(),
+    )
+    manifest.filter_by_name(("my_session",))
+    assert len(manifest) == 1
+
+    assert manifest.notify(notified_func)
+    assert len(manifest) == 2
+    assert manifest["notified"] in manifest._queue
+
+
+def test_notify_func_custom_name() -> None:
+    def notified(session: nox.Session) -> None:
+        pass
+
+    notified_func = Func(notified, name="custom")
+    manifest = Manifest({"custom": notified_func}, create_mock_config())
+    manifest.filter_by_name(())
+
+    assert manifest.notify(notified_func, posargs=["--arg"])
+    assert manifest["custom"] in manifest._queue
+    assert manifest["custom"].posargs == ["--arg"]
+
+
+def test_notify_func_parametrized() -> None:
+    def tests(session: nox.Session) -> None:
+        pass
+
+    cfg = create_mock_config()
+    manifest = Manifest({}, cfg)
+    func = Func(tests)
+    first = SessionRunner("tests", ["tests(django='1.9')"], func, cfg, manifest)
+    second = SessionRunner("tests", ["tests(django='2.0')"], func, cfg, manifest)
+    for session in (first, second):
+        manifest.add_session(session)
+    manifest.filter_by_name(())
+
+    assert manifest.notify(func)
+    assert list(manifest._queue) == [first, second]
+
+
+def test_notify_func_not_found() -> None:
+    def missing(session: nox.Session) -> None:
+        pass
+
+    manifest = Manifest({}, create_mock_config())
+    with pytest.raises(ValueError, match="Session .* not found"):
+        manifest.notify(Func(missing))
+
+
 def test_add_session_idempotent() -> None:
     manifest = Manifest({}, create_mock_config())
     session_func = mock.Mock(spec=(), python=None, venv_backend=None)

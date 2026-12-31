@@ -1077,6 +1077,14 @@ class TestSession:
 
         runner.manifest.notify.assert_called_with("other", ["--an-arg"])  # type: ignore[attr-defined]
 
+        def other(session: nox.Session) -> None:
+            pass
+
+        other_func = nox._decorators.Func(other)
+        session.notify(other_func)
+
+        runner.manifest.notify.assert_called_with(other_func, None)  # type: ignore[attr-defined]
+
     def test_posargs_are_not_shared_between_sessions(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
