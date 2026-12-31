@@ -36,6 +36,7 @@ __lazy_modules__ = {
 }
 
 import importlib.metadata
+import io
 import os
 import shutil
 import subprocess
@@ -403,6 +404,11 @@ def nox_main() -> None:
 
 
 def _main(*, main_ep: bool) -> None:
+    # A redirected stdout on Windows uses a legacy code page (e.g. cp1252) which
+    # can't encode all docstrings; escape those characters instead of crashing.
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
+
     args = _options.options.parse_args()
 
     if args.help:
