@@ -915,3 +915,22 @@ def test_dependencies_with_invalid_installed_version(
     )
 
     assert not nox._cli.check_dependencies(["nox", "legacy>=1"])
+
+
+def test_list_with_unencodable_docstring(tmp_path):
+    # redirecting on Windows encodes stdout with the ANSI code page (e.g. cp1252)
+    (tmp_path / "noxfile.py").write_text(
+        'import nox\n@nox.session\ndef t(session):\n    """run \\u2192"""\n',
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "nox", "--list"],
+        capture_output=True,
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        check=False,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert b"run \\u2192" in proc.stdout
