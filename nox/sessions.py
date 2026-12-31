@@ -957,7 +957,7 @@ class Session:
 
     def notify(
         self,
-        target: str | SessionRunner,
+        target: str | SessionRunner | Func,
         posargs: Iterable[str] | None = None,
     ) -> None:
         """Place the given session at the end of the queue.
@@ -980,12 +980,10 @@ class Session:
         Now if you run `nox -s test`, the coverage session will run afterwards.
 
         Args:
-            target (str): The session name to notify, as used for ``nox -s``.
-                Passing the decorated function object is not currently
-                supported. For a session without a custom name, you can
-                pass the decorated function's ``__name__`` instead.
-                A bare name of a parametrized session queues every
-                parametrization, the same as ``nox -s``.
+            target (str | SessionRunner | Func): The session name to notify,
+                as used for ``nox -s``, or the decorated session function.
+                A bare name or function object of a parametrized session
+                queues every parametrization, the same as ``nox -s``.
             posargs (Optional[Iterable[str]]): If given, sets the positional
                 arguments *only* for the queued sessions. Otherwise, the
                 standard globally available positional arguments will be
