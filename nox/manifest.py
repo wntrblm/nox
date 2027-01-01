@@ -28,7 +28,7 @@ import itertools
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, cast
 
-from nox._decorators import Call, Func
+from nox._decorators import Call, Func, _selects_python
 from nox._resolver import CycleError, lazy_stable_topo_sort
 from nox.sessions import Session, SessionRunner
 
@@ -304,13 +304,17 @@ class Manifest:
             Sequence[~nox.session.Session]: A sequence of Session objects
                 bound to this manifest and configuration.
         """
-        func.python, ignored = self._expand_python(
-            func.python, func.venv_backend, multi=multi
-        )
-        if ignored is not None:
-            # we can not log a warning here since the session is maybe deselected.
-            # instead let's set a flag, to warn later when session is actually run.
-            func.should_warn[WARN_PYTHONS_IGNORED] = ignored
+        # A forced Python must not override one selected by @parametrize.
+        if not any(
+            _selects_python(func, spec) for spec in getattr(func, "parametrize", ())
+        ):
+            func.python, ignored = self._expand_python(
+                func.python, func.venv_backend, multi=multi
+            )
+            if ignored is not None:
+                # we can not log a warning here since the session is maybe deselected.
+                # instead let's set a flag, to warn later when session is actually run.
+                func.should_warn[WARN_PYTHONS_IGNORED] = ignored
 
         # If the func has the python attribute set to a list, we'll need
         # to expand them. Duplicates would make identical sessions.
