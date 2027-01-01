@@ -143,6 +143,20 @@ class Func:
         raise TypeError(msg)  # pragma: no cover
 
 
+def _selects_python(func: Func, param_spec: Param) -> bool:
+    """Whether ``param_spec`` determines the Python interpreter of ``func``.
+
+    For backwards compatibility, we only use a "python" parameter in
+    @parametrize if the session function does not expect it as a normal
+    argument, and if the @session decorator does not already specify `python`.
+    """
+    return (
+        func.python is None
+        and "python" in param_spec.arg_names
+        and "python" not in inspect.signature(func.func).parameters
+    )
+
+
 class Call(Func):
     """This represents a call of a function with a particular set of arguments."""
 
@@ -151,16 +165,10 @@ class Call(Func):
         session_signature = f"({param_spec})"
 
         # Determine the Python interpreter for the session using either @session
-        # or @parametrize. For backwards compatibility, we only use a "python"
-        # parameter in @parametrize if the session function does not expect it
-        # as a normal argument, and if the @session decorator does not already
-        # specify `python`.
-
+        # or @parametrize.
         python = func.python
-        if python is None and "python" in call_spec:
-            signature = inspect.signature(func.func)
-            if "python" not in signature.parameters:
-                python = call_spec.pop("python")
+        if _selects_python(func, param_spec):
+            python = call_spec.pop("python")
 
         super().__init__(
             func,

@@ -307,6 +307,10 @@ using the ``python`` specified for the current ``PATH``:
 
          NOXFORCEPYTHON=python NOXSESSION=lint nox
 
+If ``@nox.parametrize("python", ...)`` selects the interpreter of a session,
+``--force-python`` only picks from the listed versions. Any other version does not
+select the session.
+
 Downloading Python interpreters
 -------------------------------
 

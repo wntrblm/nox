@@ -383,6 +383,62 @@ def test_force_pythons(
     assert expected == [session.func.python for session in manifest._all_sessions]
 
 
+def test_force_pythons_parametrized_python() -> None:
+    cfg = create_mock_config()
+    cfg.force_pythons = ["3.12"]
+    cfg.extra_pythons = ["3.12"]
+
+    manifest = Manifest({}, cfg)
+    called_with = []
+
+    @nox.parametrize("python,dependency", [("3.11", "a"), ("3.12", "a"), ("3.12", "b")])
+    def session_func(session: nox.Session, dependency: str) -> None:
+        called_with.append((session, dependency))
+
+    func = Func(session_func, python=None)
+    for session in manifest.make_session("my_session", func):
+        manifest.add_session(session)
+    manifest.filter_by_python_interpreter(["3.12"])
+
+    sessions = list(manifest)
+    assert [session.signatures for session in sessions] == [
+        ["my_session(python='3.12', dependency='a')"],
+        ["my_session(python='3.12', dependency='b')"],
+    ]
+    for session in sessions:
+        assert session.func.python == "3.12"
+        session.func(mock.sentinel.SESSION)
+    assert called_with == [
+        (mock.sentinel.SESSION, "a"),
+        (mock.sentinel.SESSION, "b"),
+    ]
+
+
+def test_force_pythons_parametrized_python_argument() -> None:
+    cfg = create_mock_config()
+    cfg.force_pythons = ["3.12"]
+    cfg.extra_pythons = ["3.12"]
+
+    manifest = Manifest({}, cfg)
+    called_with = []
+
+    @nox.parametrize("python", ["3.10", "3.11"])
+    def session_func(session: nox.Session, python: str) -> None:
+        called_with.append((session, python))
+
+    func = Func(session_func, python=None)
+    for session in manifest.make_session("my_session", func):
+        manifest.add_session(session)
+
+    for session in manifest:
+        assert session.func.python == "3.12"
+        session.func(mock.sentinel.SESSION)
+    assert called_with == [
+        (mock.sentinel.SESSION, "3.10"),
+        (mock.sentinel.SESSION, "3.11"),
+    ]
+
+
 def test_add_session_parametrized() -> None:
     manifest = Manifest({}, create_mock_config())
 
