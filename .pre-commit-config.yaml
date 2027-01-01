@@ -19,7 +19,7 @@ repos:
       - id: trailing-whitespace
 
   - repo: https://github.com/henryiii/flake8-lazy
-    rev: v0.11.0
+    rev: v1.0.0
     hooks:
       - id: flake8-lazy
         args: ["--apply=set"]
@@ -31,21 +31,21 @@ repos:
       - id: pyproject-fmt
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         args: ["--fix", "--show-fixes"]
       - id: ruff-format
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v2.4.1
+    rev: v2.5.0
     hooks:
       - id: mypy
         files: ^(nox/|tests/|\.github/|noxfile\.py$)
         exclude: ^tests/resources/
         args: []
         additional_dependencies:
-          - argcomplete>=3.8.0
+          - argcomplete>=3.9.3
           - attrs
           - colorlog
           - dependency-groups>=1.3.2
@@ -54,7 +54,7 @@ repos:
           - packaging
           - pbs_installer
           - platformdirs
-          - py-rattler>=0.29.0
+          - py-rattler>=0.30.2
           - python-discovery
           - pytest
           - tomli
